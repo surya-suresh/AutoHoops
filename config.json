@@ -1,0 +1,8 @@
+{
+  "camera": {"width": 640, "height": 480, "fps": 60},
+  "hoop": {"hsv_low": [40, 100, 80], "hsv_high": [85, 255, 255], "min_area": 35, "max_area": 5000, "min_circularity": 0.35, "roi": null, "offset_px": [0, 0], "gate_px": 100, "max_gap_s": 0.25, "alpha": 0.85, "beta": 0.15},
+  "ball": {"hsv_low": [5, 120, 100], "hsv_high": [27, 255, 255], "min_area": 25, "max_area": 8000, "min_circularity": 0.48, "roi": null, "offset_px": [0, 0], "gate_px": 180, "max_gap_s": 0.15, "alpha": 0.85, "beta": 0.20},
+  "prediction": {"period_min_s": 0.7, "period_max_s": 6.0, "history_s": 15.0, "fit_interval_s": 0.2, "max_rmse_px": 8.0, "max_horizon_s": 1.0, "horizon_s": 0.35},
+  "shot": {"max_duration_s": 2.0, "max_pair_gap_s": 0.12, "min_relative_down_speed_px_s": 30.0},
+  "serial": {"baud": 115200, "rate_hz": 10}
+}

@@ -1,0 +1,47 @@
+import json,math,unittest
+from pathlib import Path
+import cv2,numpy as np
+from detection import detect
+from tracking import Tracker,HoopModel
+from vision import VisionPipeline
+from synthetic import frame_at,scene
+from shot import ShotEstimator
+from calibrate import sample_hsv
+CFG=json.loads((Path(__file__).resolve().parents[1]/'config.json').read_text())
+
+class VisionTests(unittest.TestCase):
+    def test_detection(self):
+        h,b=scene(4.5); hsv=cv2.cvtColor(frame_at(4.5),cv2.COLOR_BGR2HSV)
+        for key,truth in [('hoop',h),('ball',b)]:
+            d,_=detect(hsv,CFG[key]); self.assertIsNotNone(d)
+            self.assertLess(math.hypot(d.x-truth[0],d.y-truth[1]),1.5)
+    def test_wrap(self):
+        hsv=np.zeros((80,80,3),np.uint8); cv2.circle(hsv,(40,40),10,(178,255,255),-1)
+        cfg=dict(CFG['ball'],hsv_low=[170,100,100],hsv_high=[8,255,255]); d,_=detect(hsv,cfg)
+        self.assertIsNotNone(d)
+        patch=cv2.cvtColor(np.full((10,10,3),(178,255,255),np.uint8),cv2.COLOR_HSV2BGR)
+        low,high=sample_hsv(patch); self.assertGreater(low[0],high[0])
+    def test_occlusion(self):
+        p=VisionPipeline(CFG)
+        for t in [1.95,1.97,1.99,2.01,2.10]: s,_=p.process(frame_at(t),t)
+        self.assertFalse(s['hoop']['observed']); self.assertIsNone(s['prediction'])
+        s,_=p.process(frame_at(2.30),2.30); self.assertIsNone(s['hoop'])
+        s,_=p.process(frame_at(2.45),2.45); self.assertTrue(s['hoop']['observed']); self.assertFalse(s['hoop']['velocity_ready'])
+    def test_prediction(self):
+        m=HoopModel(CFG['prediction']); st={'observed':True,'velocity_ready':True,'x_px':0,'vx_px_s':0}
+        for t in np.arange(0,7,1/60): m.update(float(t),{'x_px':scene(t)[0][0]})
+        p=m.predict(7,.35,st); self.assertEqual(p['method'],'sinusoid'); self.assertLess(abs(p['x_px']-scene(7.35)[0][0]),3)
+    def test_shot(self):
+        p=VisionPipeline(CFG); p.shot.arm(4.0); event=None
+        for i in range(240,310):
+            t=i/60; s,_=p.process(frame_at(t),t); event=s['shot'] or event
+        self.assertEqual(event['status'],'crossing'); self.assertAlmostEqual(event['t_s'],4.8,delta=.02)
+        h,b=scene(4.8); self.assertAlmostEqual(event['error_x_px'],b[0]-h[0],delta=3)
+    def test_no_crossing_after_gap(self):
+        q=ShotEstimator(CFG['shot']); q.arm(0)
+        def obs(x,y):return {'observed':True,'measurement':{'x_px':x,'y_px':y}}
+        self.assertIsNone(q.update(.01,obs(1,50),obs(2,45)))
+        self.assertIsNone(q.update(.02,None,obs(2,49)))
+        self.assertIsNone(q.update(.03,obs(1,50),obs(2,55)))
+        self.assertEqual(q.update(2.1,None,None)['status'],'no_valid_crossing')
+if __name__=='__main__':unittest.main()
