@@ -1,0 +1,726 @@
+"""Interactive 3D viewer (pygfx + Dear ImGui).
+
+Run with ./launch.sh. Mouse: left-drag orbit, right-drag pan, scroll zoom.
+Keys: WASD/QE fly (Shift faster), Space pause, . step, R reset view,
+1-6 preset views, V webcam viewpoint, F frustum, G label overlay, H hide GUI.
+
+The view camera is separate from the simulated webcam, which is set up in the
+"Webcam" panel or configs/camera.yaml.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import numpy as np
+import cv2
+import pygfx as gfx
+import wgpu
+from imgui_bundle import imgui
+
+from simulation.sim import Simulation
+from simulation.camera import SimulatedCamera, Recorder
+from simulation.camera_model import CameraModel
+from simulation.ground_truth import draw_overlay, to_jsonable
+from simulation.config import load_yaml, save_yaml, ROOT as SIM_ROOT
+from simulation.renderer import camera_world_matrix
+from simulation.environment import WOOD_PRESETS
+
+PRESETS = {  # name: (position, target)
+    "1 Hero 3/4": ((0.95, 0.75, 0.62), (0.0, 0.0, 0.06)),
+    "2 Red player": ((0.75, 0.0, 0.26), (0.05, 0.0, 0.14)),
+    "3 Top": ((0.0, 0.0001, 1.05), (0.0, 0.0, 0.05)),
+    "4 Side": ((0.0, -0.85, 0.22), (0.0, 0.0, 0.10)),
+    "5 Hoop close-up": ((0.22, 0.10, 0.20), (0.035, 0.0, 0.16)),
+    "6 Blue player": ((-0.75, 0.0, 0.26), (-0.05, 0.0, 0.14)),
+}
+RESOLUTIONS = [(640, 480), (1280, 720), (1920, 1080), (800, 600), (1024, 576)]
+MOTION_MODES = ["cam_strokes", "random_strokes", "sinusoidal", "triangle", "constant_speed_bounce", "manual"]
+WB_MODES = ["fixed", "auto", "off"]
+TABLES = list(WOOD_PRESETS.keys())
+
+
+class Viewer:
+    def __init__(self, size=(1600, 960), offscreen=False, quality=None, camera_config="configs/camera.yaml",
+                 stream=False, stream_name="autohoops_cam"):
+        self.offscreen = offscreen
+        if offscreen:
+            from rendercanvas.offscreen import RenderCanvas
+            self.canvas = RenderCanvas(size=size, pixel_ratio=1)
+        else:
+            from rendercanvas.glfw import RenderCanvas
+            self.canvas = RenderCanvas(size=size, title="AutoHoops Sim",
+                                       update_mode="continuous", max_fps=60, vsync=True)
+        self.sim = Simulation(quality=quality)
+        self.webcam = SimulatedCamera(camera_config, sim=self.sim, mode="external",
+                                      ground_truth={"sides": ["red", "blue"], "amodal_masks": True})
+        self.renderer = gfx.WgpuRenderer(self.canvas)
+        self.device = self.renderer.device
+
+        # ---------------------------------------------------- inspection camera
+        self.view_cam = gfx.PerspectiveCamera(45, size[0] / size[1], depth_range=(0.01, 30))
+        self.view_cam.world.reference_up = (0, 0, 1)
+        self.controller = gfx.OrbitController(self.view_cam, register_events=self.renderer)
+        self.set_preset("1 Hero 3/4")
+
+        # ---------------------------------------------------- overlay scene (gizmos)
+        self.overlay = gfx.Scene()
+        self.frustum_obj = None
+        self.gt_markers = gfx.Group()
+        self.overlay.add(self.gt_markers)
+        self.overlay.add(self._axes(0.06))
+        self.show_frustum = True
+        self.show_gt3d = True
+        self._build_frustum()
+
+        # ---------------------------------------------------- state
+        self.playing = True
+        self.time_scale = 1.0
+        self.preview_on = True
+        self.preview_overlay = False
+        self.preview_masks = False
+        self.gui_visible = True
+        self.keys = set()
+        self.last_wall = time.perf_counter()
+        self.fps_hist = []
+        self.webcam_dt_hist = []
+        self.last_capture_t = -1e9
+        self.frame_img = None
+        self.preview_tex = None
+        self.preview_ref = None
+        self.recorder = None
+        self.status = ""
+        self.env_seed = 0
+        self.rand_seed = 0
+        self.rand_preset = 0
+        self.light_scale = {"ambient": 1.0, "ceiling": 1.0, "window": 1.0}
+        self._light_base = {ln.name: ln.intensity for ln in self.sim.renderer.light_nodes}
+        self.stream = None
+        if stream:
+            self.toggle_stream(stream_name)
+
+        # ---------------------------------------------------- GUI
+        from wgpu.utils.imgui import ImguiRenderer
+        self.gui = ImguiRenderer(self.device, self.canvas)
+        self.gui.set_gui(self._draw_gui)
+        io = imgui.get_io()
+        io.config_flags |= imgui.ConfigFlags_.nav_enable_keyboard
+        imgui.style_colors_dark()
+        st = imgui.get_style()
+        st.window_rounding = 4
+        st.frame_rounding = 3
+        self.canvas.add_event_handler(self._on_key, "key_down", "key_up")
+        self.canvas.add_event_handler(self._on_resize, "resize")
+
+    # ================================================================ helpers
+    def _axes(self, L):
+        pos = np.array([[0, 0, 0], [L, 0, 0], [0, 0, 0], [0, L, 0], [0, 0, 0], [0, 0, L]], np.float32)
+        col = np.array([[1, 0, 0, 1]] * 2 + [[0, 1, 0, 1]] * 2 + [[0.2, 0.4, 1, 1]] * 2, np.float32)
+        return gfx.Line(gfx.Geometry(positions=pos, colors=col),
+                        gfx.LineSegmentMaterial(thickness=2.5, color_mode="vertex", depth_test=False))
+
+    def _build_frustum(self):
+        if self.frustum_obj is not None:
+            self.overlay.remove(self.frustum_obj)
+        m = self.webcam.model
+        tgt = np.array(self.webcam.cfg.get("pose", {}).get("target", m.position + m.R_wc[:, 2] * 0.3), float)
+        depth = float(np.clip(np.dot(tgt - m.position, m.R_wc[:, 2]), 0.08, 2.0)) * 0.6
+        W, H = m.width, m.height
+        n = 24
+        e = -0.5
+        border = np.concatenate([
+            np.c_[np.linspace(e, W + e, n), np.full(n, e)], np.c_[np.full(n, W + e), np.linspace(e, H + e, n)],
+            np.c_[np.linspace(W + e, e, n), np.full(n, H + e)], np.c_[np.full(n, e), np.linspace(H + e, e, n)]])
+        und = m.undistort_pixels(border)      # true (distorted) field of view boundary
+        rays = np.c_[und, np.ones(len(und))] * depth
+        pts_w = rays @ m.R_wc.T + m.position
+        segs = []
+        for i in range(len(pts_w)):
+            segs += [pts_w[i], pts_w[(i + 1) % len(pts_w)]]
+        for k in (0, n, 2 * n, 3 * n):
+            segs += [m.position, pts_w[k]]
+        segs += [m.position, tgt]  # optical axis to the look-at target
+        # small "up" tick on the top edge
+        top = (pts_w[n // 2] + pts_w[n // 2 - 1]) / 2
+        segs += [top, top - m.R_wc[:, 1] * depth * 0.12]
+        pos = np.array(segs, np.float32)
+        col = np.tile(np.array([[1.0, 0.75, 0.1, 1.0]], np.float32), (len(pos), 1))
+        col[-4:-2] = (0.2, 1.0, 1.0, 1.0)
+        g = gfx.Group()
+        g.add(gfx.Line(gfx.Geometry(positions=pos, colors=col), gfx.LineSegmentMaterial(thickness=2.0, color_mode="vertex")))
+        body = gfx.Mesh(gfx.box_geometry(0.03, 0.02, 0.025), gfx.MeshBasicMaterial(color="#202020"))
+        body.local.matrix = camera_world_matrix(m) @ np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0.0125], [0, 0, 0, 1.0]])
+        g.add(body)
+        g.visible = self.show_frustum
+        self.frustum_obj = g
+        self.overlay.add(g)
+
+    def _update_gt_markers(self, gt):
+        for c in list(self.gt_markers.children):
+            self.gt_markers.remove(c)
+        if gt is None or not self.show_gt3d:
+            return
+        for side, rec in gt["hoops"].items():
+            s = gfx.Mesh(gfx.sphere_geometry(0.004, 16, 12), gfx.MeshBasicMaterial(color="#00FF66" if side == "red" else "#66CCFF", depth_test=False))
+            s.local.position = tuple(rec["rim_center_world"])
+            self.gt_markers.add(s)
+            p = np.array(rec["rim_center_world"])
+            v = np.array(rec["velocity_world_mps"]) * 0.5
+            self.gt_markers.add(gfx.Line(gfx.Geometry(positions=np.array([p, p + v], np.float32)),
+                                         gfx.LineSegmentMaterial(thickness=3, color="#FFFF00", depth_test=False)))
+
+    def set_preset(self, name):
+        pos, tgt = PRESETS[name]
+        self.view_cam.local.position = pos
+        self.view_cam.show_pos(tgt, up=(0, 0, 1))
+        self.view_cam.fov = 45
+
+    def webcam_pov(self):
+        m = self.webcam.model
+        self.view_cam.local.matrix = camera_world_matrix(m)
+        self.view_cam.fov = float(m.fov_deg()[1])
+        tgt = m.position + m.R_wc[:, 2] * 0.4
+        self.view_cam.show_pos(tuple(tgt), up=(0, 0, 1))
+
+    def webcam_from_view(self):
+        M = self.view_cam.world.matrix
+        pos = M[:3, 3]
+        fwd = -M[:3, 2] / np.linalg.norm(M[:3, 2])
+        self.webcam.configure({"pose": {"mode": "look_at", "position": pos.tolist(), "target": (pos + fwd * 0.4).tolist(), "roll_deg": 0.0}})
+        self._build_frustum()
+
+    def toggle_stream(self, name="autohoops_cam"):
+        from simulation.live import FramePublisher
+        if self.stream is None:
+            self.stream = FramePublisher(name, 1920, 1080)
+            self.status = f"streaming to shared memory '{name}'"
+        else:
+            self.stream.close()
+            self.stream = None
+            self.status = "streaming stopped"
+
+    # ================================================================ events
+    def _on_key(self, ev):
+        k = ev["key"].lower() if len(ev["key"]) == 1 else ev["key"]
+        down = ev["event_type"] == "key_down"
+        if imgui.get_io().want_capture_keyboard:
+            self.keys.discard(k)
+            return
+        if down:
+            self.keys.add(k)
+        else:
+            self.keys.discard(k)
+            return
+        if k == " ":
+            self.playing = not self.playing
+        elif k == ".":
+            self.sim.single_step(1.0 / self.webcam.fps)
+            self.last_capture_t = -1e9
+        elif k == "r":
+            self.set_preset("1 Hero 3/4")
+        elif k in "123456" and len(k) == 1:
+            self.set_preset([p for p in PRESETS if p.startswith(k)][0])
+        elif k == "v":
+            self.webcam_pov()
+        elif k == "f":
+            self.show_frustum = not self.show_frustum
+            self.frustum_obj.visible = self.show_frustum
+        elif k == "g":
+            self.preview_overlay = not self.preview_overlay
+        elif k == "h":
+            self.gui_visible = not self.gui_visible
+
+    def _on_resize(self, ev):
+        self.view_cam.aspect = ev["width"] / max(ev["height"], 1)
+
+    def _move(self, dt):
+        if not self.keys or imgui.get_io().want_capture_keyboard:
+            return
+        M = self.view_cam.world.matrix
+        fwd = -M[:3, 2]
+        right = M[:3, 0]
+        up = np.array([0, 0, 1.0])
+        speed = 0.35 * (4 if "Shift" in self.keys else 1) * dt
+        d = np.zeros(3)
+        d += fwd * (("w" in self.keys) - ("s" in self.keys))
+        d += right * (("d" in self.keys) - ("a" in self.keys))
+        d += up * (("e" in self.keys) - ("q" in self.keys))
+        if np.any(d):
+            self.view_cam.local.position = tuple(np.asarray(self.view_cam.local.position) + d * speed)
+
+    # ================================================================ webcam
+    def _capture(self):
+        t0 = time.perf_counter()
+        need_gt = self.preview_overlay or self.show_gt3d or self.recorder is not None or self.stream is not None
+        self.webcam.gt_enabled = need_gt
+        self.webcam.gt.opt["masks"] = self.preview_masks or self.recorder is not None
+        self.webcam.gt.opt["depth"] = self.recorder is not None
+        ok, img = self.webcam.read()
+        gt = self.webcam.ground_truth
+        if self.recorder is not None:
+            self.recorder.write(img, gt)
+        if self.stream is not None:
+            self.stream.publish(img, self.sim.t, self.webcam.sequence, to_jsonable(gt) if gt else None)
+        if self.preview_overlay and gt is not None:
+            img = draw_overlay(img, gt, show_mask=self.preview_masks)
+        self.frame_img = img
+        self._update_gt_markers(gt)
+        self.webcam_dt_hist = (self.webcam_dt_hist + [time.perf_counter() - t0])[-30:]
+        self._upload_preview(img)
+
+    def _upload_preview(self, img_bgr):
+        H, W = img_bgr.shape[:2]
+        if self.preview_tex is None or self.preview_tex.size[:2] != (W, H):
+            if self.preview_ref is not None:
+                self.gui.backend.unregister_texture(self.preview_ref)
+            self.preview_tex = self.device.create_texture(
+                size=(W, H, 1), format=wgpu.TextureFormat.rgba8unorm,  # canvas is non-sRGB (bgra8unorm): pass bytes through
+                usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST)
+            self.preview_view = self.preview_tex.create_view()
+            self.preview_ref = self.gui.backend.register_texture(self.preview_view)
+        rgba = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGBA)
+        self.device.queue.write_texture({"texture": self.preview_tex, "mip_level": 0, "origin": (0, 0, 0)},
+                                        rgba, {"offset": 0, "bytes_per_row": W * 4}, (W, H, 1))
+
+    # ================================================================ loop
+    def tick(self):
+        now = time.perf_counter()
+        dt = min(now - self.last_wall, 0.1)
+        self.last_wall = now
+        self.fps_hist = (self.fps_hist + [dt])[-60:]
+        if self.playing:
+            self.sim.step(dt * self.time_scale)
+        self._move(dt)
+        if self.preview_on and (self.sim.t - self.last_capture_t >= 1.0 / self.webcam.fps - 1e-9
+                                or self.sim.t < self.last_capture_t):
+            self.last_capture_t = self.sim.t
+            self._capture()
+        self.renderer.render(self.sim.renderer.scene, self.view_cam, flush=False)
+        self.renderer.render(self.overlay, self.view_cam)
+        if self.gui_visible:
+            self.gui.render()
+
+    def run(self):
+        from rendercanvas.auto import loop
+        self.canvas.request_draw(self.tick)
+        loop.run()
+
+    def screenshot(self, path, ticks=5):
+        for _ in range(ticks):
+            self.canvas.request_draw(self.tick)
+            img = np.asarray(self.canvas.draw())
+        cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGBA2BGR))
+        return path
+
+    # ================================================================ GUI
+    def _draw_gui(self):
+        io = imgui.get_io()
+        W, H = io.display_size.x, io.display_size.y
+        imgui.set_next_window_pos(imgui.ImVec2(8, 8), imgui.Cond_.first_use_ever)
+        imgui.set_next_window_size(imgui.ImVec2(440, H - 16), imgui.Cond_.first_use_ever)
+        imgui.begin("AutoHoops Sim")
+        imgui.push_item_width(-170)
+        fps = 1.0 / max(np.mean(self.fps_hist), 1e-6) if self.fps_hist else 0
+        wms = np.mean(self.webcam_dt_hist) * 1e3 if self.webcam_dt_hist else 0
+        imgui.text(f"viewer {fps:5.1f} FPS | webcam frame {wms:5.1f} ms | t = {self.sim.t:7.2f} s")
+        tm = self.webcam.timings
+        if tm:
+            imgui.text_disabled(f"render {tm['render_ms']:.1f}  sensor {tm['sensor_ms']:.1f}  GT {tm['ground_truth_ms']:.1f} ms")
+        if self.status:
+            imgui.text_colored(imgui.ImVec4(0.5, 1, 0.6, 1), self.status)
+        self._gui_sim()
+        self._gui_view()
+        self._gui_webcam()
+        self._gui_sensor()
+        self._gui_env()
+        self._gui_output()
+        imgui.pop_item_width()
+        imgui.end()
+
+        if self.preview_on and self.preview_ref is not None:
+            pw = min(640, W * 0.42)
+            ph = pw * self.webcam.height / self.webcam.width
+            imgui.set_next_window_pos(imgui.ImVec2(W - pw - 24, 8), imgui.Cond_.first_use_ever)
+            imgui.set_next_window_size(imgui.ImVec2(pw + 16, ph + 110), imgui.Cond_.first_use_ever)
+            imgui.begin("Webcam preview (simulated USB camera)")
+            avail = imgui.get_content_region_avail().x
+            imgui.image(self.preview_ref, imgui.ImVec2(avail, avail * self.webcam.height / self.webcam.width))
+            m = self.webcam.model
+            h = self.webcam.ground_truth["hoop"] if self.webcam.ground_truth else None
+            imgui.text(f"{m.width}x{m.height} @ {self.webcam.fps:g} fps   fx={m.fx:.1f} fy={m.fy:.1f} cx={m.cx:.1f} cy={m.cy:.1f}")
+            if h:
+                u, v = h["rim_center_image"]
+                imgui.text(f"GT red rim centre: ({u:.1f}, {v:.1f}) px   depth {h['rim_center_depth_m']:.3f} m   {h['visibility']}")
+            _, self.preview_overlay = imgui.checkbox("GT overlay (G)", self.preview_overlay)
+            imgui.same_line()
+            _, self.preview_masks = imgui.checkbox("masks", self.preview_masks)
+            imgui.same_line()
+            _, self.show_gt3d = imgui.checkbox("3D GT markers", self.show_gt3d)
+            imgui.end()
+
+    def _gui_sim(self):
+        if not imgui.collapsing_header("Simulation & hoop motion", imgui.TreeNodeFlags_.default_open):
+            return
+        s = self.sim
+        if imgui.button("Pause (Space)" if self.playing else "Play (Space)"):
+            self.playing = not self.playing
+        imgui.same_line()
+        if imgui.button("Step (.)"):
+            s.single_step(1.0 / self.webcam.fps)
+            self.last_capture_t = -1e9
+        imgui.same_line()
+        if imgui.button("Reset"):
+            s.reset()
+            self.last_capture_t = -1e9
+        imgui.same_line()
+        if imgui.button("Motor on" if not s.motor_on else "Motor off"):
+            s.motor_on = not s.motor_on
+        _, self.time_scale = imgui.slider_float("time scale", self.time_scale, 0.0, 3.0, "%.2fx")
+        mc = s.motion_cfg
+        mode = mc.get("mode", "cam_strokes") if s.motion.mode != "manual" else "manual"
+        ch, idx = imgui.combo("motion mode", MOTION_MODES.index(mode) if mode in MOTION_MODES else 0, MOTION_MODES)
+        if ch:
+            mc["mode"] = MOTION_MODES[idx]
+            s.set_motion_config(mc)
+        ch, v = imgui.slider_float("speed scale", float(mc.get("speed_scale", 1.0)), 0.1, 4.0, "%.2f")
+        if ch:
+            mc["speed_scale"] = v
+            s.set_motion_config(mc)
+        ch, v = imgui.slider_float("travel (mm)", float(mc.get("travel_m", 0.06)) * 1000, 5, 88, "%.1f")
+        if ch:
+            mc["travel_m"] = v / 1000
+            s.set_motion_config(mc)
+        ch, v = imgui.input_int("motion seed", int(mc.get("seed", 0)))
+        if ch:
+            mc["seed"] = v
+            s.set_motion_config(mc)
+        cps = ["mirror", "independent", "static"]
+        ch, idx = imgui.combo("blue coupling", cps.index(s.coupling), cps)
+        if ch:
+            mc.setdefault("coupling", {})["blue"] = cps[idx]
+            s.set_motion_config(mc)
+        cur = s.hoop_offset("red") * 1000
+        ch, v = imgui.slider_float("manual position (mm)", cur, -44, 44, "%.1f")
+        if ch:
+            s.set_manual_position(v / 1000)
+        st = s.hoop_state("red")
+        imgui.text(f"red: s={st['offset_m']*1000:+6.1f} mm  v={st['speed_mps']*1000:+6.0f} mm/s  a={st['accel_mps2']:+5.2f} m/s2")
+
+    def _gui_view(self):
+        if not imgui.collapsing_header("Inspection camera (viewer)"):
+            return
+        for i, name in enumerate(PRESETS):
+            if imgui.button(name):
+                self.set_preset(name)
+            if i % 3 != 2:
+                imgui.same_line()
+        imgui.new_line()
+        if imgui.button("Webcam POV (V)"):
+            self.webcam_pov()
+        imgui.same_line()
+        if imgui.button("Reset view (R)"):
+            self.set_preset("1 Hero 3/4")
+        ch, v = imgui.slider_float("viewer FOV", float(self.view_cam.fov), 10, 100, "%.0f deg")
+        if ch:
+            self.view_cam.fov = v
+        ch, self.show_frustum = imgui.checkbox("show webcam frustum (F)", self.show_frustum)
+        if ch:
+            self.frustum_obj.visible = self.show_frustum
+        imgui.text_disabled("mouse: L-drag orbit, R-drag pan, wheel zoom; WASD/QE fly")
+
+    def _gui_webcam(self):
+        if not imgui.collapsing_header("Webcam: intrinsics & pose", imgui.TreeNodeFlags_.default_open):
+            return
+        cam = self.webcam
+        cfg = cam.cfg
+        _, self.preview_on = imgui.checkbox("live preview", self.preview_on)
+        res_names = [f"{w}x{h}" for w, h in RESOLUTIONS]
+        cur = tuple(cfg.get("resolution", [1280, 720]))
+        ch, idx = imgui.combo("resolution", RESOLUTIONS.index(cur) if cur in RESOLUTIONS else 1, res_names)
+        if ch:
+            self._cfg_change({"resolution": list(RESOLUTIONS[idx])})
+        ch, v = imgui.slider_float("fps", float(cfg.get("fps", 30)), 5, 60, "%.0f")
+        if ch:
+            cfg["fps"] = v
+        pj = cfg.setdefault("projection", {"mode": "fov", "diagonal_deg": 78})
+        modes = ["fov", "focal_mm"]
+        ch, idx = imgui.combo("projection", modes.index(pj.get("mode", "fov")) if pj.get("mode") in modes else 0, modes)
+        if ch:
+            m = cam.model
+            if modes[idx] == "focal_mm":
+                self._cfg_change({"projection": {"mode": "focal_mm", "focal_length_mm": float(m.fx * m.pixel_size_um / 1000),
+                                                 "sensor_width_mm": float(pj.get("sensor_width_mm", 4.8))}})
+            else:
+                self._cfg_change({"projection": {"mode": "fov", "diagonal_deg": float(m.fov_deg()[2])}})
+        if pj.get("mode") == "focal_mm":
+            ch, v = imgui.slider_float("focal length (mm)", float(pj["focal_length_mm"]), 1.0, 20.0, "%.2f")
+            if ch:
+                self._cfg_change({"projection": {"focal_length_mm": v}})
+            ch, v = imgui.slider_float("sensor width (mm)", float(pj.get("sensor_width_mm", 4.8)), 2.0, 12.0, "%.2f")
+            if ch:
+                self._cfg_change({"projection": {"sensor_width_mm": v}})
+        else:
+            ch, v = imgui.slider_float("diagonal FOV", float(pj.get("diagonal_deg", 78)), 20, 140, "%.1f deg")
+            if ch:
+                self._cfg_change({"projection": {"diagonal_deg": v}})
+        po = list(pj.get("principal_offset_px", [0.0, 0.0]))
+        ch, v = imgui.drag_float2("principal offset px", po, 0.5, -200, 200, "%.1f")
+        if ch:
+            self._cfg_change({"projection": {"principal_offset_px": v}})
+        m = cam.model
+        hf, vf, df = m.fov_deg()
+        imgui.text_disabled(f"K: fx {m.fx:.1f} fy {m.fy:.1f} cx {m.cx:.1f} cy {m.cy:.1f} | HFOV {hf:.1f} VFOV {vf:.1f} DFOV {df:.1f}")
+        imgui.text_disabled(f"focal {m.fx*m.pixel_size_um/1000:.2f} mm, pixel {m.pixel_size_um:.2f} um")
+        dc = cfg.setdefault("distortion", {"enabled": True, "coeffs": [0, 0, 0, 0, 0]})
+        ch, en = imgui.checkbox("lens distortion", bool(dc.get("enabled", True)))
+        if ch:
+            self._cfg_change({"distortion": {"enabled": en}})
+        k = list(dc.get("coeffs", [0, 0, 0, 0, 0]))
+        ch1, k12 = imgui.drag_float3("k1 k2 k3", [k[0], k[1], k[4]], 0.002, -1, 1, "%.3f")
+        ch2, p12 = imgui.drag_float2("p1 p2", [k[2], k[3]], 0.0005, -0.1, 0.1, "%.4f")
+        if ch1 or ch2:
+            dc["coeffs"] = [k12[0], k12[1], p12[0], p12[1], k12[2]]
+        if imgui.is_item_deactivated_after_edit() or (ch1 and not imgui.is_mouse_down(0)):
+            self._cfg_change({"distortion": {"coeffs": dc["coeffs"]}})
+        clip = cfg.setdefault("clip", {"near": 0.02, "far": 20})
+        ch, v = imgui.drag_float2("near / far (m)", [clip["near"], clip["far"]], 0.005, 0.001, 100, "%.3f")
+        if ch:
+            self._cfg_change({"clip": {"near": max(v[0], 0.001), "far": max(v[1], v[0] + 0.01)}})
+
+        imgui.separator()
+        pose = cfg.setdefault("pose", {"mode": "look_at"})
+        if pose.get("mode") != "look_at":
+            m = cam.model
+            pose.update({"mode": "look_at", "position": m.position.tolist(), "target": (m.position + 0.4 * m.R_wc[:, 2]).tolist()})
+        ch, p = imgui.drag_float3("position (m)", list(pose["position"]), 0.002, -3, 3, "%.3f")
+        if ch:
+            self._cfg_change({"pose": {"position": p}})
+        ch, t = imgui.drag_float3("look-at target (m)", list(pose["target"]), 0.002, -3, 3, "%.3f")
+        if ch:
+            self._cfg_change({"pose": {"target": t}})
+        ch, r = imgui.slider_float("roll (deg)", float(pose.get("roll_deg", 0.0)), -45, 45, "%.1f")
+        if ch:
+            self._cfg_change({"pose": {"roll_deg": r}})
+        y, pch, rl = cam.model.ypr
+        imgui.text_disabled(f"yaw {y:.1f}  pitch {pch:.1f}  roll {rl:.1f} deg   (extrinsics: see Save)")
+        if imgui.button("Webcam <- current view"):
+            self.webcam_from_view()
+        imgui.same_line()
+        if imgui.button("Reload camera.yaml"):
+            self.webcam.cfg = load_yaml("configs/camera.yaml")
+            self._cfg_change({})
+        imgui.same_line()
+        if imgui.button("Save camera.yaml"):
+            save_yaml(cam.cfg, "configs/camera.yaml")
+            self.status = "saved configs/camera.yaml"
+
+    def _gui_sensor(self):
+        if not imgui.collapsing_header("Webcam: sensor / image formation"):
+            return
+        sc = self.webcam.cfg.setdefault("sensor", {})
+        ch, v = imgui.slider_float("exposure (EV)", float(sc.get("exposure_ev", 0.0)), -4, 4, "%.2f")
+        if ch:
+            self._sensor_change({"exposure_ev": v})
+        ch, v = imgui.checkbox("auto exposure", bool(sc.get("auto_exposure", False)))
+        if ch:
+            self._sensor_change({"auto_exposure": v})
+        wb = sc.setdefault("white_balance", {"mode": "fixed", "temperature_k": 4300})
+        ch, idx = imgui.combo("white balance", WB_MODES.index(wb.get("mode", "fixed")), WB_MODES)
+        if ch:
+            self._sensor_change({"white_balance": {"mode": WB_MODES[idx]}})
+        if wb.get("mode") == "fixed":
+            ch, v = imgui.slider_float("WB temperature (K)", float(wb.get("temperature_k", 4300)), 2500, 9000, "%.0f")
+            if ch:
+                self._sensor_change({"white_balance": {"temperature_k": v}})
+        nz = sc.setdefault("noise", {"enabled": True, "shot": 0.0025, "read": 0.0015, "row": 0.0006})
+        ch, v = imgui.checkbox("sensor noise", bool(nz.get("enabled", True)))
+        if ch:
+            self._sensor_change({"noise": {"enabled": v}})
+        ch, v = imgui.slider_float("shot noise", float(nz.get("shot", 0.0025)), 0, 0.03, "%.4f")
+        if ch:
+            self._sensor_change({"noise": {"shot": v}})
+        ch, v = imgui.slider_float("read noise", float(nz.get("read", 0.0015)), 0, 0.03, "%.4f")
+        if ch:
+            self._sensor_change({"noise": {"read": v}})
+        mb = sc.setdefault("motion_blur", {"enabled": False, "exposure_time_s": 0.012, "samples": 6})
+        ch, v = imgui.checkbox("motion blur", bool(mb.get("enabled", False)))
+        if ch:
+            self._sensor_change({"motion_blur": {"enabled": v}})
+        if mb.get("enabled"):
+            ch, v = imgui.slider_float("exposure time (ms)", float(mb.get("exposure_time_s", 0.012)) * 1000, 1, 33, "%.1f")
+            if ch:
+                self._sensor_change({"motion_blur": {"exposure_time_s": v / 1000}})
+            ch, v = imgui.slider_int("blur sub-frames", int(mb.get("samples", 6)), 2, 16)
+            if ch:
+                self._sensor_change({"motion_blur": {"samples": v}})
+        for key, lo, hi in (("vignetting", 0.0, 0.8), ("sharpening", 0.0, 1.5), ("chromatic_aberration_px", 0.0, 3.0)):
+            ch, v = imgui.slider_float(key.replace("_", " "), float(sc.get(key, 0.0)), lo, hi, "%.2f")
+            if ch:
+                self._sensor_change({key: v})
+        jp = sc.setdefault("jpeg", {"enabled": True, "quality": 85})
+        ch, v = imgui.checkbox("MJPEG compression", bool(jp.get("enabled", True)))
+        if ch:
+            self._sensor_change({"jpeg": {"enabled": v}})
+        imgui.same_line()
+        ch, v = imgui.slider_int("quality", int(jp.get("quality", 85)), 5, 100)
+        if ch:
+            self._sensor_change({"jpeg": {"quality": v}})
+        gm = ["srgb", "filmic"]
+        ch, idx = imgui.combo("tone curve", gm.index(sc.get("gamma", "srgb")), gm)
+        if ch:
+            self._sensor_change({"gamma": gm[idx]})
+
+    def _gui_env(self):
+        if not imgui.collapsing_header("Environment, lighting & randomisation"):
+            return
+        ec = self.sim.env_cfg
+        tb = ec["table"]
+        ch, idx = imgui.combo("table surface", TABLES.index(tb.get("material", "dark_wood")), TABLES)
+        if ch:
+            tb["material"] = TABLES[idx]
+            self._env_rebuild()
+        for name in ("ambient", "ceiling", "window"):
+            ch, v = imgui.slider_float(f"{name} light", self.light_scale[name], 0.0, 3.0, "%.2fx")
+            if ch:
+                self.light_scale[name] = v
+                for ln in self.sim.renderer.light_nodes:
+                    if ln.name == name:
+                        ln.intensity = self._light_base.get(name, 1.0) * v
+                self.last_capture_t = -1e9
+        cl = ec.setdefault("clutter", {"enabled": False})
+        ch, v = imgui.checkbox("desk clutter", bool(cl.get("enabled", False)))
+        if ch:
+            cl["enabled"] = v
+            self._env_rebuild()
+        imgui.separator()
+        presets = ["baseline", "realistic", "stress"]
+        _, self.rand_preset = imgui.combo("randomisation preset", self.rand_preset, presets)
+        _, self.rand_seed = imgui.input_int("randomisation seed", self.rand_seed)
+        if imgui.button("Apply randomisation"):
+            self.apply_randomization(presets[self.rand_preset], self.rand_seed)
+        imgui.same_line()
+        if imgui.button("Next seed"):
+            self.rand_seed += 1
+            self.apply_randomization(presets[self.rand_preset], self.rand_seed)
+        imgui.same_line()
+        if imgui.button("Restore defaults"):
+            self.restore_defaults()
+
+    def _gui_output(self):
+        if not imgui.collapsing_header("Recording, export & streaming"):
+            return
+        out = SIM_ROOT / "outputs"
+        if self.recorder is None:
+            if imgui.button("Start recording webcam (mp4 + GT jsonl)"):
+                path = out / "recordings" / time.strftime("webcam_%Y%m%d_%H%M%S.mp4")
+                self.recorder = Recorder(path, self.webcam.width, self.webcam.height, self.webcam.fps, True, True, self.webcam.describe())
+                self.status = f"recording -> {path.relative_to(SIM_ROOT)}"
+        else:
+            if imgui.button(f"Stop recording ({self.recorder.n} frames)"):
+                self.recorder.close()
+                self.status = f"saved {self.recorder.n} frames -> {self.recorder.path.relative_to(SIM_ROOT)}"
+                self.recorder = None
+        if imgui.button("Screenshot webcam frame"):
+            p = out / "screenshots" / time.strftime("webcam_%Y%m%d_%H%M%S.png")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if self.webcam.last_frame is not None:
+                cv2.imwrite(str(p), self.webcam.last_frame)
+                self.status = f"saved {p.relative_to(SIM_ROOT)}"
+        imgui.same_line()
+        if imgui.button("Screenshot 3D view"):
+            p = out / "screenshots" / time.strftime("view_%Y%m%d_%H%M%S.png")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            img = self.renderer.snapshot()
+            cv2.imwrite(str(p), cv2.cvtColor(np.asarray(img), cv2.COLOR_RGBA2BGR))
+            self.status = f"saved {p.relative_to(SIM_ROOT)}"
+        if imgui.button("Stop shared-memory stream" if self.stream else "Start shared-memory stream"):
+            self.toggle_stream()
+        imgui.text_disabled("external process: LiveCamera('autohoops_cam').read()")
+
+    # ---------------------------------------------------------------- changes
+    def _cfg_change(self, changes):
+        try:
+            self.webcam.configure(changes)
+            self._build_frustum()
+            self.last_capture_t = -1e9
+        except Exception as e:  # keep the GUI alive on invalid input
+            self.status = f"camera config error: {e}"
+
+    def _sensor_change(self, changes):
+        self.webcam.configure({"sensor": changes})
+        self.last_capture_t = -1e9
+
+    def _env_rebuild(self):
+        self.sim.set_environment_config(self.sim.env_cfg)
+        self._light_base = {ln.name: ln.intensity for ln in self.sim.renderer.light_nodes}
+        self.light_scale = {k: 1.0 for k in self.light_scale}
+        self.last_capture_t = -1e9
+
+    def apply_randomization(self, preset, seed):
+        from simulation.randomization import Randomizer
+        if not hasattr(self, "_defaults"):
+            self._defaults = (copy.deepcopy(self.sim.env_cfg), copy.deepcopy(self.webcam.cfg), copy.deepcopy(self.sim.motion_cfg))
+        rz = Randomizer(preset)
+        env_cfg, cam_cfg, motion_cfg = rz.sample(seed, *self._defaults)
+        self.sim.set_environment_config(env_cfg, seed)
+        self.sim.set_motion_config(motion_cfg)
+        self.webcam.cfg = cam_cfg
+        self._cfg_change({})
+        self._light_base = {ln.name: ln.intensity for ln in self.sim.renderer.light_nodes}
+        self.status = f"randomised: preset={preset} seed={seed}"
+
+    def restore_defaults(self):
+        if hasattr(self, "_defaults"):
+            env_cfg, cam_cfg, motion_cfg = copy.deepcopy(self._defaults)
+            self.sim.set_environment_config(env_cfg)
+            self.sim.set_motion_config(motion_cfg)
+            self.webcam.cfg = cam_cfg
+            self._cfg_change({})
+            self._light_base = {ln.name: ln.intensity for ln in self.sim.renderer.light_nodes}
+            self.status = "defaults restored"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--quality", choices=["interactive", "high_fidelity"], default=None)
+    ap.add_argument("--camera", default="configs/camera.yaml")
+    ap.add_argument("--size", default="1600x960")
+    ap.add_argument("--stream", action="store_true", help="publish webcam frames to shared memory 'autohoops_cam'")
+    ap.add_argument("--screenshot", default=None, help="render offscreen and save a screenshot of the full UI, then exit")
+    ap.add_argument("--preset", default=None, help="initial inspection view preset number (1-6)")
+    ap.add_argument("--overlay", action="store_true", help="start with the GT overlay enabled")
+    ap.add_argument("--run-seconds", type=float, default=0, help="close the window after N seconds (smoke tests)")
+    a = ap.parse_args(argv)
+    w, h = map(int, a.size.lower().split("x"))
+    v = Viewer((w, h), offscreen=a.screenshot is not None, quality=a.quality, camera_config=a.camera, stream=a.stream)
+    if a.preset:
+        v.set_preset([p for p in PRESETS if p.startswith(a.preset)][0])
+    v.preview_overlay = a.overlay
+    if a.screenshot:
+        v.sim.set_time(0.6)
+        v.playing = False
+        v.screenshot(a.screenshot, ticks=4)
+        print("saved", a.screenshot)
+        return
+    if a.run_seconds > 0:
+        t_end = time.perf_counter() + a.run_seconds
+        tick = v.tick
+
+        def timed_tick():
+            tick()
+            if time.perf_counter() > t_end:
+                fps = 1.0 / max(np.mean(v.fps_hist), 1e-6)
+                print(f"viewer ran {a.run_seconds:.0f}s OK, last-60-tick FPS {fps:.1f}, webcam frames {v.webcam.frame_index}")
+                v.canvas.close()
+        v.tick = timed_tick
+    v.run()
+
+
+if __name__ == "__main__":
+    main()

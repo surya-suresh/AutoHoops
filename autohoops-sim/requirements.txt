@@ -1,0 +1,22 @@
+# AutoHoops Sim - Python dependencies (native arm64 wheels; tested on macOS 26 / Apple M5, Python 3.12)
+numpy==2.5.5
+scipy==1.18.1
+opencv-python==5.1.0.95
+pillow==13.0.0
+PyYAML==6.0.4
+# rendering: WebGPU via wgpu-native -> Metal
+wgpu==0.33.0
+pygfx==0.18.0
+rendercanvas==3.0.1
+glfw==2.11.0
+imgui-bundle==1.93.101
+# geometry
+trimesh==5.2.2
+shapely==2.2.0
+mapbox_earcut==2.1.0
+manifold3d==3.5.5
+gltflib==1.0.13
+# tools
+psutil==7.2.2
+matplotlib==3.11.2
+pytest==9.2.0

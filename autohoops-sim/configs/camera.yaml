@@ -1,0 +1,47 @@
+# Simulated USB webcam (separate from the viewer's camera).
+# World frame: metres, +Z up, origin on the table at the tower centre,
+# +X toward the red launcher.
+name: sim_webcam
+resolution: [1280, 720]    # 640x480, 1280x720, 1920x1080 ... (intrinsics scale with it)
+fps: 30
+
+# Set the projection one way; everything else is derived from it.
+projection:
+  mode: fov                # fov | focal_mm | matrix
+  diagonal_deg: 78.0       # typical 1080p webcam (e.g. Logitech C920)
+  # horizontal_deg: 70.4   # (alternatively)
+  aspect_fy_over_fx: 1.0
+  principal_offset_px: [0.0, 0.0]
+  sensor_width_mm: 4.8     # only used to report focal length in mm
+  # mode: focal_mm  -> focal_length_mm, sensor_width_mm[, sensor_height_mm]
+  # mode: matrix    -> fx, fy, cx, cy, calibration_resolution: [W, H]
+
+distortion:                # OpenCV model (k1, k2, p1, p2, k3)
+  enabled: true
+  coeffs: [0.04, -0.09, 0.0, 0.0, 0.0]
+
+clip: {near: 0.02, far: 20.0}
+
+pose:
+  # Default: on the red player's side, centred on the hoop's travel, looking at
+  # the centre of the rim's range of motion.
+  mode: look_at            # look_at | ypr | relative
+  position: [0.62, 0.0, 0.20]
+  target: [0.075, 0.0, 0.15]
+  roll_deg: 0.0
+  # mode: ypr       -> position, yaw_deg, pitch_deg, roll_deg
+  # mode: relative  -> target, distance, bearing_deg, height_above_table, lateral_offset, roll_deg
+
+sensor:                    # webcam image formation (applied in linear light)
+  exposure_ev: -0.6        # +1 EV doubles brightness (-0.6 keeps the light walls just below clipping)
+  auto_exposure: false
+  auto_exposure_target: 0.18
+  white_balance: {mode: fixed, temperature_k: 4300, tint: 0.0}   # fixed | auto | off
+  scene_illuminant_k: 4300 # assumed when white_balance.mode == fixed
+  noise: {enabled: true, shot: 0.0025, read: 0.0015, row: 0.0006, seed: 0}
+  vignetting: 0.18         # fractional falloff at the image corners
+  motion_blur: {enabled: false, exposure_time_s: 0.012, samples: 6}
+  sharpening: 0.25         # webcam-style unsharp mask
+  gamma: srgb              # srgb | filmic
+  jpeg: {enabled: true, quality: 85}   # MJPEG-like compression artifacts
+  chromatic_aberration_px: 0.4

@@ -1,0 +1,31 @@
+# Hoop motion. Positions are sideways offsets (m) along each lane's +y axis
+# (that player's right). By default both hoops make the same motion in their
+# own lanes, like the real toy.
+mode: cam_strokes          # cam_strokes | random_strokes | sinusoidal | triangle | constant_speed_bounce | keyframes | manual
+autostart: true
+travel_m: 0.060            # travel of the long stroke
+center_m: 0.0              # centre of the travel range relative to the tower centreline
+home_side: left            # rest end, from the player's view
+initial_position_m: -0.030 # used by manual mode / before start
+speed_scale: 1.0           # 1.0 = measured speed; 2.0 = twice as fast
+time_offset_s: 0.0         # phase of the cycle at t = 0
+edge_smoothing: 0.12       # fraction of each move used to accelerate/decelerate
+seed: 0                    # random_strokes RNG seed
+strokes:                   # timed from video of the real toy
+  - {amplitude: 1.00, out: 0.80, hold: 0.06, back: 0.16, dwell: 0.18}
+  - {amplitude: 0.52, out: 0.66, hold: 0.14, back: 0.20, dwell: 0.20}
+coupling:
+  blue: mirror             # mirror (same lane-frame motion) | independent | static
+  blue_time_offset_s: 0.0
+sinusoidal: {period_s: 2.4, amplitude_m: null, phase_deg: -90}
+triangle: {period_s: 2.4}
+constant_speed_bounce: {speed_mps: 0.05}
+random_strokes:
+  amplitude_range: [0.3, 1.0]
+  out_speed_mps: 0.075
+  back_speed_mps: 0.30
+  hold_range: [0.03, 0.15]
+  dwell_range: [0.10, 0.30]
+keyframes:                 # mode: keyframes -> csv with columns t_s,s_m  (or inline points)
+  points: [[0.0, -0.03], [1.0, 0.03], [2.0, -0.03]]
+  loop: true

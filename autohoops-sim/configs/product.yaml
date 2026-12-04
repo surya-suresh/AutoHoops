@@ -1,0 +1,133 @@
+# Dimensions, colours and materials of the EastPoint Movin' Hoops tabletop game.
+# Units are metres (and degrees where noted). The 3D model is rebuilt from this
+# file every time the app starts; run `./launch.sh assets` to export it as GLB.
+
+overall:
+  length: 0.7112        # 28 in (listed)
+  width: 0.1905         # 7.5 in (listed)
+  height: 0.2286        # 9 in (listed); taken as the top of the backboard
+
+tower:
+  width: 0.176          # side-to-side width of the centre tower
+  depth: 0.050          # thickness along the lanes
+  height: 0.206         # top surface; the backboards stick out ~2 cm above it
+  corner_radius: 0.006
+  apron_top_z: 0.104    # where the sloped "EastPoint" apron meets the vertical face
+  apron_reach: 0.050    # how far the apron's foot sticks out from the tower face
+  slot_z: 0.170         # height of the horizontal carriage slot
+  slot_length: 0.124
+  slot_height: 0.0055
+  buttons:
+    count: 4            # power / start / sound / reset
+    diameter: 0.0085
+    height: 0.0045
+    y_positions: [-0.030, -0.0135, 0.003, 0.0195]  # red player's left -> right
+    x_from_red_face: -0.008  # buttons sit near the red-side edge of the top
+
+base:
+  rim_height: 0.034     # top of the base tray above the table
+  end_corner_radius: 0.085  # rounded launcher end
+  wall_thickness: 0.004
+  deck_thickness: 0.014
+  foot_arch:            # cut-out in the side walls that leaves a foot at each end
+    start_from_tower: 0.040
+    end_from_tower: 0.250
+    height: 0.011
+    ramp: 0.010
+  court:
+    width: 0.140        # printed court insert
+    start_from_tower: 0.000
+    length: 0.250       # tower face to the end of the print
+    z_at_tower: 0.030   # slopes down toward the player so balls roll back
+    z_at_end: 0.023
+  gully_floor_z: 0.020  # ball-return gully between the court and the launcher
+
+launcher:
+  center_from_end: 0.052    # pod centre, measured from the rounded end
+  pod_outer_radius: 0.044
+  pod_inner_radius: 0.036
+  pod_top_z: 0.045
+  turntable_radius: 0.034
+  turntable_top_z: 0.051
+  arm_length: 0.082         # spring-loaded swivel lever
+  arm_width: 0.026
+  arm_pitch_deg: 8          # lever angle at rest (player end raised)
+  arm_post_height: 0.016    # the lever pivots on a post above the disc
+  cup_radius: 0.0165        # ball cup at the lever tip
+  yaw_deg: 0.0              # launcher swivel angle
+
+hoop:
+  board_width: 0.088
+  board_height: 0.100       # including the arched top
+  board_thickness: 0.013    # hollow box holding the LED display
+  board_bottom_z: 0.1286    # overall.height - board_height
+  board_arch_sagitta: 0.010 # the top edge is a shallow arc
+  board_corner_radius: 0.012
+  board_gap: 0.003          # gap between the board and the tower face
+  display:
+    width: 0.036            # LED window
+    height: 0.024
+    center_from_bottom: 0.067
+    frame_margin: 0.007     # red frame around the window
+  rim:
+    outer_diameter: 0.066
+    radial_width: 0.0042    # ring thickness seen from above
+    band_height: 0.0060
+    top_z: 0.1530           # rim top above the table
+    clearance_to_board: 0.004
+  net:                      # rigid moulded plastic, same colour as the rim
+    height: 0.050
+    bottom_diameter: 0.046
+    columns: 12             # diamonds around
+    rows: 3
+    bar_width: 0.0022
+    bottom_band: 0.0040
+  bracket_width: 0.022
+  stub:                     # black part under the board
+    diameter: 0.014
+    length: 0.020
+    y_offset: -0.008
+  mechanical_travel: 0.088  # tower width - board width
+
+side_nets:
+  offset_from_tower_side: 0.0  # outer face flush with the tower's side wall
+  splay_deg: 0.0            # outward lean of the panels (0 = vertical)
+  length: 0.200             # reach along the lane from the tower face
+  top_z: 0.195              # height at the tower edge
+  tower_clip_z: [0.088, 0.183]  # clips holding the frame to the tower
+  shape_exponent: 2.0       # outer edge is roughly a quarter ellipse
+  frame_width: 0.0055
+  frame_thickness: 0.0040
+  lattice_cell_width: 0.0180   # diamond width along the lane
+  lattice_cell_height: 0.0255
+  lattice_bar_width: 0.0021
+  lattice_bar_thickness: 0.0025
+
+balls:
+  diameter: 0.025
+  count: 8
+  placed_on_court: 5        # balls resting in the red lane
+  placed_on_court_blue: 3
+
+graphics:
+  logo_text: "EastPoint"    # "REC-TEK" for the Rec-Tek version
+  display_text_red: "00"
+  display_text_blue: "00"
+  side_colors: {red: rim_red, blue: rim_blue}
+
+materials:   # sRGB hex colours; PBR roughness/metalness
+  black_plastic:  {color: "#141415", roughness: 0.52, metalness: 0.0}
+  tower_plastic:  {color: "#111112", roughness: 0.48, metalness: 0.0}
+  net_plastic:    {color: "#B9BDC0", roughness: 0.42, metalness: 0.0}
+  board_white:    {color: "#FFFFFF", roughness: 0.30, metalness: 0.0, map: backboard}
+  board_body:     {color: "#EFEFEC", roughness: 0.32, metalness: 0.0}
+  rim_red:        {color: "#D2161F", roughness: 0.33, metalness: 0.0}
+  rim_blue:       {color: "#1D3E91", roughness: 0.33, metalness: 0.0}
+  court:          {color: "#FFFFFF", roughness: 0.40, metalness: 0.0, map: court}
+  apron:          {color: "#FFFFFF", roughness: 0.50, metalness: 0.0, map: apron}
+  led_red:        {color: "#FFFFFF", roughness: 0.15, metalness: 0.0, map: led_red_side, emissive_map: led_red_side, emissive_intensity: 1.6}
+  led_blue:       {color: "#FFFFFF", roughness: 0.15, metalness: 0.0, map: led_blue_side, emissive_map: led_blue_side, emissive_intensity: 1.6}
+  button_red:     {color: "#D51A22", roughness: 0.30, metalness: 0.0}
+  ball:           {color: "#FFFFFF", roughness: 0.55, metalness: 0.0, map: ball}
+  spring_metal:   {color: "#C8C8C8", roughness: 0.28, metalness: 1.0}
+  slot_dark:      {color: "#050505", roughness: 0.9, metalness: 0.0}

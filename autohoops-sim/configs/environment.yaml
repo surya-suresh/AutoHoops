@@ -1,0 +1,62 @@
+# Indoor tabletop environment. World frame: origin on the table top at the product
+# centre, +Z up (floor at z = -table.height), +X toward the red launcher.
+seed: 0
+randomize_textures: false
+
+table:
+  length: 1.20            # along world X (the product's long axis)
+  depth: 0.60             # along world Y
+  height: 0.75            # table top above the floor
+  top_thickness: 0.025
+  corner_radius: 0.01
+  offset: [0.0, 0.0]      # table centre relative to the product centre (x, y)
+  material: dark_wood     # dark_wood | walnut | light_oak | white_laminate | black_laminate | grey_lab_bench
+  roughness_scale: 1.0
+  reflectivity: 1.0
+  frame_color: "#2A2522"
+  leg_width: 0.05
+  leg_inset: 0.04
+  apron_height: 0.08
+
+room:
+  size: [4.0, 3.6]        # x, y extents (m)
+  height: 2.6
+  center_offset: [0.0, 0.9]   # table sits nearer the +Y wall
+  wall_color: "#E9E7E1"
+  floor: wood_floor        # wood_floor | carpet | vinyl
+  window:
+    enabled: true
+    size: [1.3, 1.2]
+    offset: 0.3
+    sill: 0.9
+    color: "#DCE6F2"
+
+lighting:
+  env_intensity: 1.0
+  ambient:  {intensity: 0.8, color_temperature_k: 5000}
+  ceiling:                 # overhead LED panel (shadow-casting spot)
+    enabled: true
+    position: [0.15, 0.25, 1.75]
+    target: [0.0, 0.0, 0.0]
+    intensity: 22.0
+    color_temperature_k: 4500
+    angle_deg: 90
+    penumbra: 0.9
+    cast_shadow: true
+  window:                  # daylight through the window (directional)
+    enabled: true
+    azimuth_deg: 160       # direction *toward* the light from the scene, about +Z from +X
+    elevation_deg: 38
+    intensity: 2.0
+    color_temperature_k: 6000
+    cast_shadow: true
+    shadow_extent: 1.6
+  fill: []
+
+clutter:
+  enabled: false
+  count: 4
+  behind_only: true
+  items: [book, mug, box, laptop, pencil_cup]
+
+occluders: []

@@ -1,0 +1,15 @@
+# Rendering quality levels. Both use the same geometry, camera model and conventions.
+quality: interactive       # interactive | high_fidelity
+levels:
+  interactive:
+    ssaa: 1                # supersampling factor for the webcam render
+    ppaa: fxaa
+    shadow_map_size: 2048
+    env_map_size: 128
+    gt_passes: true
+  high_fidelity:
+    ssaa: 3
+    ppaa: none
+    shadow_map_size: 4096
+    env_map_size: 256
+    gt_passes: true

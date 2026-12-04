@@ -1,0 +1,46 @@
+# Randomisation preset: realistic
+# The kind of variation you'd see across real rooms, desks, times of day and
+# webcam placements.
+name: realistic
+lighting:
+  ambient_scale: [0.55, 1.2]
+  ceiling_scale: [0.5, 1.5]
+  ceiling_temperature_k: [3000, 5600]
+  ceiling_position_jitter_m: 0.5
+  window_prob: 0.75
+  window_scale: [0.3, 2.2]
+  window_azimuth_deg: [110, 230]
+  window_elevation_deg: [18, 60]
+  window_temperature_k: [5000, 7500]
+background:
+  wall_colors: ["#E9E7E1", "#F2EEE4", "#DCE3E8", "#E6DCCB", "#C9CFC3", "#BFC7D1", "#F5F5F3", "#D8CFC4"]
+  floors: [wood_floor, carpet, vinyl]
+table:
+  materials: [dark_wood, walnut, light_oak, white_laminate, black_laminate, grey_lab_bench]
+  roughness_scale: [0.7, 1.4]
+  reflectivity: [0.6, 1.4]
+  offset_jitter_m: [0.08, 0.05]
+clutter: {prob: 0.6, count: [2, 6]}
+occluders: {prob: 0.15, count: [1, 1], height_m: [0.10, 0.24], width_m: [0.02, 0.06]}
+camera:
+  position_jitter_m: [0.06, 0.05, 0.05]
+  target_jitter_m: [0.015, 0.02, 0.015]
+  roll_deg: [-3, 3]
+  diagonal_fov_deg: [68, 90]
+  k1: [-0.08, 0.08]
+  k2: [-0.12, 0.05]
+  exposure_ev: [-1.3, 0.2]
+  auto_exposure_prob: 0.3
+  white_balance_k: [3400, 6200]
+  auto_wb_prob: 0.4
+  noise_scale: [0.6, 2.0]
+  motion_blur_prob: 0.5
+  exposure_time_s: [0.004, 0.02]
+  jpeg_quality: [60, 95]
+  vignetting: [0.05, 0.35]
+  sharpening: [0.0, 0.6]
+  chromatic_aberration_px: [0.0, 1.0]
+motion:
+  speed_scale: [0.85, 1.2]
+  time_offset_s: [0.0, 10.0]
+  random_strokes_prob: 0.3

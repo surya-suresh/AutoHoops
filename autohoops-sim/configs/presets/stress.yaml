@@ -1,0 +1,46 @@
+# Randomisation preset: stress
+# Hard conditions: dim or harsh light, strong colour casts, heavy noise, blur
+# and compression, wide-angle distortion, odd viewpoints, occluders and fast motion.
+name: stress
+lighting:
+  ambient_scale: [0.15, 1.6]
+  ceiling_scale: [0.1, 2.5]
+  ceiling_temperature_k: [2500, 7500]
+  ceiling_position_jitter_m: 0.9
+  window_prob: 0.6
+  window_scale: [0.1, 4.0]
+  window_azimuth_deg: [90, 270]
+  window_elevation_deg: [8, 70]
+  window_temperature_k: [4500, 9000]
+background:
+  wall_colors: ["#E9E7E1", "#7A1F1F", "#1F3A7A", "#F2D16B", "#2B2B2B", "#FFFFFF", "#C43C3C", "#3C7AC4", "#6B8E23"]
+  floors: [wood_floor, carpet, vinyl]
+table:
+  materials: [dark_wood, walnut, light_oak, white_laminate, black_laminate, grey_lab_bench]
+  roughness_scale: [0.3, 1.6]
+  reflectivity: [0.3, 2.5]
+  offset_jitter_m: [0.15, 0.08]
+clutter: {prob: 0.9, count: [4, 9]}
+occluders: {prob: 0.6, count: [1, 2], height_m: [0.10, 0.28], width_m: [0.02, 0.09]}
+camera:
+  position_jitter_m: [0.12, 0.12, 0.10]
+  target_jitter_m: [0.03, 0.04, 0.03]
+  roll_deg: [-12, 12]
+  diagonal_fov_deg: [55, 120]
+  k1: [-0.35, 0.15]
+  k2: [-0.15, 0.12]
+  exposure_ev: [-2.5, 1.2]
+  auto_exposure_prob: 0.3
+  white_balance_k: [2600, 9000]
+  auto_wb_prob: 0.3
+  noise_scale: [1.0, 6.0]
+  motion_blur_prob: 0.8
+  exposure_time_s: [0.01, 0.033]
+  jpeg_quality: [20, 80]
+  vignetting: [0.1, 0.6]
+  sharpening: [0.0, 1.2]
+  chromatic_aberration_px: [0.0, 2.5]
+motion:
+  speed_scale: [0.7, 2.0]
+  time_offset_s: [0.0, 20.0]
+  random_strokes_prob: 0.6

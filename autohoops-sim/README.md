@@ -1,0 +1,178 @@
+# AutoHoops Sim
+
+A simulator of the EastPoint Movin' Hoops tabletop basketball game: two lanes,
+a center tower and hoops that slide side to side under motor drive. It renders
+the game on a table, simulates a USB webcam looking at it, and gives exact
+labels for every frame (where the rim is, how it's moving, what's visible), so
+we can build and test hoop detection and tracking without the real hardware.
+
+## Setup
+
+Requires macOS on Apple Silicon and Python 3.11–3.13.
+
+```bash
+./setup.sh
+```
+
+This creates a `.venv`, installs the pinned dependencies from
+`requirements.txt`, checks the GPU, and runs the tests.
+
+## Running
+
+```bash
+./launch.sh                 # interactive 3D viewer
+./launch.sh webcam          # OpenCV window showing the simulated webcam
+./launch.sh server          # headless webcam streamed over shared memory
+./launch.sh dataset         # generate a labelled dataset
+./launch.sh evaluate        # score the example detector against ground truth
+./launch.sh bench           # frame-rate benchmarks
+./launch.sh validate        # check rendered masks against projected labels
+./launch.sh test            # run the test suite
+./launch.sh assets          # export the model as GLB files
+```
+
+### Viewer controls
+
+| Input | Action |
+|---|---|
+| Left drag / right drag / scroll | Orbit / pan / zoom |
+| W A S D, Q E (Shift = faster) | Fly the view camera |
+| 1–6, R, V | Preset views, reset view, jump to the webcam's viewpoint |
+| Space, `.` | Pause/resume, single step |
+| F, G, H | Toggle webcam frustum, label overlay, GUI |
+
+The side panel controls hoop motion, the webcam (resolution, field of view,
+distortion, pose, sensor settings), lighting and environment randomisation,
+recording and streaming. Useful flags: `--quality high_fidelity`, `--stream`,
+`--overlay`, `--camera <yaml>`.
+
+## Using the simulated webcam
+
+`SimulatedCamera` follows the `cv2.VideoCapture` interface, so code written
+against it should work with a real webcam by swapping in `cv2.VideoCapture(0)`.
+
+```python
+from simulation.camera import SimulatedCamera
+
+cam = SimulatedCamera(config="configs/camera.yaml")
+ok, frame = cam.read()                  # BGR uint8 image, like VideoCapture.read()
+gt = cam.ground_truth                   # labels for that frame
+u, v = gt["hoop"]["rim_center_image"]   # projected rim center in pixels
+K, dist = cam.K, cam.dist_coeffs
+cam.release()
+```
+
+- **Modes**:
+  - `deterministic` (default): frame *k* is taken at *t = k / fps*, and the same seed gives identical output.
+  - `realtime`: paced by the wall clock, and drops frames if you fall behind.
+  - `external`: another component drives the clock.
+- **Settings**: `cam.get` / `cam.set` accept the usual `cv2.CAP_PROP_*` values. `cam.configure({...})` takes any part of `camera.yaml`. `set_pose`, `set_resolution` and `reset(seed=...)` are shortcuts.
+- **Output**: `start_recording(path)` writes an MP4 plus a `.jsonl` of labels. `export_sequence(dir, n)` writes frames, masks, depth and labels.
+- **Another process**: run `./launch.sh server`, then read from it:
+
+  ```python
+  from simulation.live import LiveCamera
+  cap = LiveCamera()
+  ok, frame = cap.read()
+  ```
+
+The image goes through a simple webcam model: lens distortion, vignetting,
+exposure, white balance, noise, tone curve, sharpening, JPEG compression and
+optional motion blur (`simulation/sensor.py`).
+
+## Ground truth
+
+Each frame's labels are kept separate from the image. Per hoop they include:
+
+- **Rim position and shape**: rim center in world, camera and image coordinates; rim normal and diameters; projected rim outline and ellipse.
+- **Keypoints**: 13 keypoints with visibility.
+- **Boxes**: visible and amodal bounding boxes. Note that the projected rim center is not the same point as the bbox center.
+- **Masks and occlusion**: semantic mask, depth map, occlusion fraction and a visibility state.
+- **Motion**: velocity and acceleration in world, camera and image space.
+- **Camera and time**: camera intrinsics, distortion and extrinsics, plus timestamps.
+
+`simulation.ground_truth.draw_overlay(img, gt)` draws the labels on a frame.
+
+**Coordinates:**
+- **World frame**: metres, +Z up, origin on the table top at the center of the tower, +X toward the red launcher.
+- **Camera frame**: OpenCV convention (x right, y down, z forward).
+- **Pixels**: the center of the top-left pixel is (0, 0).
+
+## Configuration
+
+All settings are YAML files in `configs/`:
+
+| File | Contents |
+|---|---|
+| `product.yaml` | Product dimensions, colours and materials. The 3D model is built from this at start-up. |
+| `environment.yaml` | Table, room, lighting, clutter, occluders |
+| `camera.yaml` | Webcam resolution, fps, lens, distortion, pose, sensor model |
+| `hoop_motion.yaml` | Hoop motion mode and parameters |
+| `render.yaml` | Quality levels (`interactive`, `high_fidelity`) |
+| `presets/*.yaml` | Randomisation ranges: `baseline`, `realistic`, `stress` |
+
+## Hoop motion
+
+The default `cam_strokes` mode reproduces the motion measured from video of a
+real unit:
+- a 2.4 s cycle of alternating long and short strokes;
+- each stroke has a slow outbound move and a fast return;
+- the two hoops move as mirror images.
+
+Other modes:
+- `random_strokes`
+- `sinusoidal`
+- `triangle`
+- `constant_speed_bounce`
+- `keyframes` (replay from a CSV)
+- `manual`
+
+Motion is a function of time, so it doesn't depend on frame rate.
+
+## Datasets and evaluation
+
+```bash
+./launch.sh dataset --preset realistic --scenes 50 --frames-per-scene 10 --depth
+```
+
+The output folder contains:
+- JPEG frames and PNG masks, with optional 16-bit depth;
+- `labels.jsonl` with the full labels for every frame;
+- `scenes.jsonl` with the randomisation sampled for each scene;
+- `coco_rim.json` (COCO format);
+- a contact sheet.
+
+Randomisation varies lighting, background, table, clutter, occluders, camera
+pose and lens, sensor settings and hoop speed. The product itself is never
+randomised.
+
+`examples/evaluate_detector.py` scores any `detect(frame)` function. It reports
+detection rate, center error (px and mm), bbox IoU, tracking error and
+velocity/prediction error. `examples/simple_hoop_detector.py` is a basic
+colour-threshold baseline to start from.
+
+## Performance
+
+Measured on an Apple M5 at 1280×720 with the interactive quality level:
+
+| Labels per frame | Frame rate |
+|---|---|
+| Image only | ~53 fps |
+| Geometric labels | ~50 fps |
+| Full labels (masks, depth, occlusion) | ~25 fps |
+
+Run `./launch.sh bench` to measure your own machine.
+
+## Layout
+
+```text
+app/            interactive viewer
+simulation/     product model, environment, renderer, camera, sensor, labels, motion
+configs/        YAML settings
+scripts/        dataset generator, webcam server, benchmarks, validation, GLB export
+examples/       OpenCV loop, example detector, evaluation, shared-memory client
+tests/          pytest suite
+```
+
+Generated files (textures, exported models, renders, datasets, recordings) go
+to `assets/` and `outputs/`, which are not tracked.

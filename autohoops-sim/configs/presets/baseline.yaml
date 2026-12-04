@@ -1,0 +1,46 @@
+# Randomisation preset: baseline
+# The default scene with only small changes.
+# Every value is either a fixed value or a [min, max] range sampled uniformly.
+# "prob" keys are Bernoulli probabilities. See simulation/randomization.py.
+name: baseline
+lighting:
+  ambient_scale: [0.95, 1.05]
+  ceiling_scale: [0.95, 1.05]
+  ceiling_temperature_k: [4300, 4700]
+  ceiling_position_jitter_m: 0.0
+  window_prob: 1.0
+  window_scale: [0.9, 1.1]
+  window_azimuth_deg: [155, 165]
+  window_elevation_deg: [35, 40]
+  window_temperature_k: [5800, 6200]
+background:
+  wall_colors: ["#E9E7E1"]
+  floors: [wood_floor]
+table:
+  materials: [dark_wood]
+  roughness_scale: [1.0, 1.0]
+  reflectivity: [1.0, 1.0]
+clutter: {prob: 0.0, count: [0, 0]}
+occluders: {prob: 0.0, count: [0, 0]}
+camera:
+  position_jitter_m: [0.005, 0.005, 0.005]
+  target_jitter_m: [0.002, 0.002, 0.002]
+  roll_deg: [-0.5, 0.5]
+  diagonal_fov_deg: [77, 79]
+  k1: [0.03, 0.05]
+  k2: [-0.10, -0.08]
+  exposure_ev: [-0.7, -0.5]
+  auto_exposure_prob: 0.0
+  white_balance_k: [4200, 4400]
+  auto_wb_prob: 0.0
+  noise_scale: [0.9, 1.1]
+  motion_blur_prob: 0.0
+  exposure_time_s: [0.008, 0.012]
+  jpeg_quality: [85, 90]
+  vignetting: [0.15, 0.2]
+  sharpening: [0.2, 0.3]
+  chromatic_aberration_px: [0.3, 0.5]
+motion:
+  speed_scale: [1.0, 1.0]
+  time_offset_s: [0.0, 4.0]
+  random_strokes_prob: 0.0
