@@ -16,8 +16,6 @@ One of the things we're particularly interested in is how camera-based tracking 
 
 We built a 3D simulation of the game so we can develop and test our vision code without always needing the physical setup. The model and textures were generated with Claude using reference images of the actual game.
 
-We've gotten hoop detection and tracking working in simulation, and we're working on transferring that pipeline to the real camera setup.
-
 ## Hardware
 
 Our setup includes:
@@ -28,14 +26,6 @@ Our setup includes:
 - High-torque servo for controlling the launcher
 - IR break-beam sensors
 - External 5V power supply
-
-We're starting with a single servo for firing. If we have time, we'd also like to add another degree of freedom so the launcher can aim left and right.
-
-## Current progress
-
-We've built the simulation and vision pipeline, tested the electronics, and gotten servo control working from a MacBook. Right now we're working on mounting the servo to the launcher, getting consistent shots, and bringing the vision system from simulation to the real game.
-
-Once everything is integrated, we'll compare camera-based and break-beam-based firing strategies to see how they perform under different hoop movement conditions.
 
 ## Team
 
