@@ -23,10 +23,10 @@ distortion:                # OpenCV model (k1, k2, p1, p2, k3)
 clip: {near: 0.02, far: 20.0}
 
 pose:
-  # Default: on the red player's side, centred on the hoop's travel, looking at
-  # the centre of the rim's range of motion.
+  # Default: on the red player's side, framing the hoop sweep and the balls
+  # in the return gully beside the launcher.
   mode: look_at            # look_at | ypr | relative
-  position: [0.62, 0.0, 0.20]
+  position: [0.72, 0.0, 0.20]
   target: [0.075, 0.0, 0.15]
   roll_deg: 0.0
   # mode: ypr       -> position, yaw_deg, pitch_deg, roll_deg

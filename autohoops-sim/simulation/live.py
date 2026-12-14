@@ -13,6 +13,7 @@ Segment layout (little endian):
     16  u32 width, height, channels
     28  u32 label JSON length  32  f64 timestamp
     40  u64 frame index        48  u64 frame area capacity
+    56  u64 publisher closed (zero until clean shutdown)
     64  frame bytes, then the label JSON
 
 The reader checks the sequence number before and after copying, so it never
@@ -29,6 +30,7 @@ import numpy as np
 
 MAGIC = b"AHSM"
 HDR = 64
+CLOSED_OFFSET = 56
 GT_CAP = 1 << 20
 DEFAULT_NAME = "autohoops_cam"
 
@@ -82,6 +84,7 @@ class FramePublisher:
 
     def close(self):
         try:
+            struct.pack_into("<Q", self.buf, CLOSED_OFFSET, 1)
             self.buf.release() if hasattr(self.buf, "release") else None
         except Exception:
             pass
@@ -117,9 +120,11 @@ class LiveCamera:
         self._open = True
 
     def isOpened(self):
-        return self._open
+        return self._open and struct.unpack_from("<Q", self.shm.buf, CLOSED_OFFSET)[0] == 0
 
     def read(self, timeout_s: float = 2.0, wait_new: bool = True):
+        if not self._open:
+            return False, None
         t0 = time.time()
         buf = self.shm.buf
         while True:
@@ -136,7 +141,7 @@ class LiveCamera:
                     self.timestamp, self.frame_index = ts, fi
                     self.ground_truth = json.loads(gtb) if gtb else None
                     return True, frame
-            if time.time() - t0 > timeout_s:
+            if not self.isOpened() or time.time() - t0 > timeout_s:
                 return False, None
             time.sleep(0.001)
 

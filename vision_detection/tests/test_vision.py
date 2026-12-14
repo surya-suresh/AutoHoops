@@ -1,9 +1,11 @@
 import json,math,unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 import cv2,numpy as np
 from detection import detect
 from tracking import Tracker,HoopModel
-from vision import VisionPipeline
+from vision import VisionPipeline, main
 from synthetic import frame_at,scene
 from shot import ShotEstimator
 from calibrate import sample_hsv
@@ -21,6 +23,21 @@ class VisionTests(unittest.TestCase):
         self.assertIsNotNone(d)
         patch=cv2.cvtColor(np.full((10,10,3),(178,255,255),np.uint8),cv2.COLOR_HSV2BGR)
         low,high=sample_hsv(patch); self.assertGreater(low[0],high[0])
+
+    def test_sim_ball_profile_rejects_court_print(self):
+        profile = Path(__file__).resolve().parents[1] / 'config_sim.json'
+        cfg = json.loads(profile.read_text())['ball']
+        hsv = np.zeros((720, 1280, 3), np.uint8)
+        cv2.rectangle(hsv, (515, 490), (764, 630), (22, 190, 220), -1)
+        cv2.circle(hsv, (630, 525), 18, (22, 220, 245), -1)
+        self.assertIsNone(detect(hsv, cfg)[0])
+
+        cv2.circle(hsv, (525, 621), 19, (12, 190, 225), -1)
+        ball, _ = detect(hsv, cfg)
+        self.assertIsNotNone(ball)
+        self.assertAlmostEqual(ball.x, 525, delta=1)
+        self.assertAlmostEqual(ball.y, 621, delta=1)
+
     def test_occlusion(self):
         p=VisionPipeline(CFG)
         for t in [1.95,1.97,1.99,2.01,2.10]: s,_=p.process(frame_at(t),t)
@@ -44,4 +61,34 @@ class VisionTests(unittest.TestCase):
         self.assertIsNone(q.update(.02,None,obs(2,49)))
         self.assertIsNone(q.update(.03,obs(1,50),obs(2,55)))
         self.assertEqual(q.update(2.1,None,None)['status'],'no_valid_crossing')
+
+    def test_live_sim_uses_capture_times_and_resets_after_rewind(self):
+        cap = Mock()
+        source = iter([None, (1.00, 12), (1.04, 13), (1.04, 14), (1.11, 17), (0.0, 18)])
+        frame = frame_at(0.0)
+
+        def read_frame(timeout_s):
+            sample = next(source, None)
+            if sample is None:
+                return False, None
+            cap.timestamp, cap.frame_index = sample
+            return True, frame
+
+        cap.read.side_effect = read_frame
+        cap.isOpened.side_effect = [True, True, False]
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / 'live.jsonl'
+            args = ['vision.py', '--source', 'sim:test', '--headless', '--log', str(log),
+                    '--config', str(Path(__file__).resolve().parents[1] / 'config.json')]
+            with patch('sys.argv', args), patch('vision.open_source', return_value=(cap, True)):
+                main()
+            states = [json.loads(line) for line in log.read_text().splitlines()]
+
+        self.assertEqual([s['t_s'] for s in states], [1.0, 1.04, 1.11, 0.0])
+        self.assertEqual([s['source_frame'] for s in states], [12, 13, 17, 18])
+        self.assertTrue(all(s['time_basis'] == 'sim_capture' for s in states))
+        self.assertTrue(states[2]['hoop']['velocity_ready'])
+        self.assertFalse(states[3]['hoop']['velocity_ready'])
+        cap.release.assert_called_once()
+
 if __name__=='__main__':unittest.main()

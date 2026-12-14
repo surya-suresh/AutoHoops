@@ -1,15 +1,24 @@
 """Run live camera or replay; no actuator commands are generated."""
-import argparse, json, math, time
+import argparse, json, math, sys, time
 from pathlib import Path
 import cv2
 from detection import detect
 from tracking import Tracker, HoopModel
 from shot import ShotEstimator
 
+SIM_SOURCE_PREFIX = 'sim:'
+
 class VisionPipeline:
     def __init__(self,cfg):
-        self.cfg=cfg; self.hoop=Tracker(cfg['hoop']); self.ball=Tracker(cfg['ball'])
-        self.model=HoopModel(cfg['prediction']); self.shot=ShotEstimator(cfg['shot'])
+        self.cfg = cfg
+        self.reset()
+
+    def reset(self):
+        self.hoop = Tracker(self.cfg['hoop'])
+        self.ball = Tracker(self.cfg['ball'])
+        self.model = HoopModel(self.cfg['prediction'])
+        self.shot = ShotEstimator(self.cfg['shot'])
+
     def process(self,frame,t):
         hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
         hd,hm=detect(hsv,self.cfg['hoop'],self.hoop.expected(t))
@@ -21,13 +30,20 @@ class VisionPipeline:
         return {'type':'vision_state','schema':1,'t_s':t,'hoop':h,'ball':b,
                 'prediction':pred,'shot':event},(hm,bm)
 
-def draw(frame,state):
+def draw(frame,state,*,show_diagnostics=True):
     for key,color in [('hoop',(0,255,0)),('ball',(0,165,255))]:
         s=state[key]
         if s is None: continue
         p=(round(s['x_px']),round(s['y_px']))
-        cv2.circle(frame,p,8,color,2 if s['observed'] else 1)
-        cv2.putText(frame,key+('' if s['observed'] else ' (coast)'),(p[0]+10,p[1]),cv2.FONT_HERSHEY_SIMPLEX,.45,color,1)
+        thickness = 2 if s['observed'] else 1
+        cv2.circle(frame, p, 9, (0, 0, 0), thickness+2, cv2.LINE_AA)
+        cv2.circle(frame, p, 9, color, thickness, cv2.LINE_AA)
+        label = key if s['observed'] else f'{key} (coast)'
+        origin = (p[0]+12, p[1]+4)
+        cv2.putText(frame, label, origin, cv2.FONT_HERSHEY_SIMPLEX, .55, (0, 0, 0), 3, cv2.LINE_AA)
+        cv2.putText(frame, label, origin, cv2.FONT_HERSHEY_SIMPLEX, .55, color, 1, cv2.LINE_AA)
+    if not show_diagnostics:
+        return frame
     p=state['prediction']; h=state['hoop']
     if p is not None:
         x=round(p['x_px']); y=round(h['y_px'])
@@ -37,6 +53,15 @@ def draw(frame,state):
     return frame
 
 def open_source(source,cfg):
+    if source.startswith(SIM_SOURCE_PREFIX):
+        name = source[len(SIM_SOURCE_PREFIX):]
+        if not name:
+            raise ValueError('Specify a shared-memory stream name, for example sim:autohoops_cam')
+        sim_root = Path(__file__).resolve().parents[1] / 'autohoops-sim'
+        if str(sim_root) not in sys.path:
+            sys.path.insert(0, str(sim_root))
+        from simulation.live import LiveCamera
+        return LiveCamera(name), True
     live=source.isdecimal(); cap=cv2.VideoCapture(int(source) if live else source)
     if not cap.isOpened(): raise RuntimeError(f'Cannot open {source}; check camera permission/index or file path')
     if live:
@@ -47,28 +72,48 @@ def open_source(source,cfg):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--source',default='0'); ap.add_argument('--config',default=str(Path(__file__).with_name('config.json')))
+    ap.add_argument('--source',default='0',help='Camera index, video path, or sim:<stream name>')
+    ap.add_argument('--config',help='Override the default camera or simulator detection config')
     ap.add_argument('--log',default='vision_log.jsonl'); ap.add_argument('--headless',action='store_true')
     ap.add_argument('--masks',action='store_true'); ap.add_argument('--annotated',help='Optional output MP4 (nominal FPS)')
     ap.add_argument('--serial',help='Optional port for hoop-only telemetry; requires matching Pico parser')
-    ap.add_argument('--arm-at',type=float,action='append',default=[],help='Arm shot at source-relative time; repeatable')
-    args=ap.parse_args(); cfg=json.loads(Path(args.config).read_text()); pipeline=VisionPipeline(cfg)
+    ap.add_argument('--arm-at',type=float,action='append',default=[],help='Arm shot at a time on the source clock; repeatable')
+    args=ap.parse_args()
+    simulated = args.source.startswith(SIM_SOURCE_PREFIX)
+    if args.serial and not args.source.isdecimal():
+        ap.error('--serial requires a physical camera index')
+    default_config = Path(__file__).with_name('config_sim.json' if simulated else 'config.json')
+    cfg = json.loads(Path(args.config or default_config).read_text())
+    pipeline = VisionPipeline(cfg)
     cap,live=open_source(args.source,cfg); ser=writer=None
-    fps=cap.get(cv2.CAP_PROP_FPS)
+    fps=cfg['camera']['fps'] if simulated else cap.get(cv2.CAP_PROP_FPS)
     if not math.isfinite(fps) or fps<=0:
         if not live: cap.release(); raise RuntimeError('Video FPS unavailable; re-encode to constant frame rate')
         fps=cfg['camera']['fps']
-    start=time.monotonic(); previous=-1.; index=0; last_serial=-1.; last_output=time.monotonic(); arms=iter(sorted(args.arm_at)); next_arm=next(arms,None)
+    start=time.monotonic(); previous=-1.; index=0; last_serial=-1.; last_output=time.monotonic()
+    arm_times = sorted(args.arm_at)
+    arms = iter(arm_times)
+    next_arm = next(arms, None)
     try:
         if args.serial:
-            if not live: raise ValueError('Serial telemetry is disabled during replay')
             import serial
             ser=serial.Serial(args.serial,cfg['serial']['baud'],timeout=0,write_timeout=.05)
-        with open(args.log,'w',encoding='utf-8') as log:
+        with open(args.log,'w',encoding='utf-8',buffering=1 if simulated else -1) as log:
             while True:
-                ok,frame=cap.read(); received=time.monotonic()
+                ok,frame=cap.read(timeout_s=0.1) if simulated else cap.read()
+                received=time.monotonic()
+                if simulated and (not ok or cap.timestamp == previous):
+                    if not cap.isOpened() or (not args.headless and (cv2.waitKey(1) & 0xff) in (ord('q'), 27)):
+                        break
+                    continue
                 if not ok: break
-                if live: t=received-start; basis='host_read_completion'
+                if simulated:
+                    t, basis = cap.timestamp, 'sim_capture'
+                    if t < previous:
+                        pipeline.reset()
+                        arms = iter(arm_times)
+                        next_arm = next(arms, None)
+                elif live: t=received-start; basis='host_read_completion'
                 else:
                     t=cap.get(cv2.CAP_PROP_POS_MSEC)/1000.; basis='video_position'
                     if not math.isfinite(t) or t<=previous:
@@ -79,6 +124,8 @@ def main():
                 state,masks=pipeline.process(frame,t)
                 state.update({'frame':index,'time_basis':basis,'frame_width':frame.shape[1],'frame_height':frame.shape[0],
                               'processing_ms':(time.monotonic()-received)*1000})
+                if simulated:
+                    state['source_frame'] = cap.frame_index
                 log.write(json.dumps(state,allow_nan=False)+'\n')
                 if state['shot']: print('SHOT:',state['shot'],flush=True)
                 if ser and t-last_serial>=1/cfg['serial']['rate_hz']:
@@ -101,6 +148,8 @@ def main():
                 if time.monotonic()-last_output>2:
                     print(f'frame={index} hoop={bool(state["hoop"] and state["hoop"]["observed"])} processing={state["processing_ms"]:.1f} ms',flush=True)
                     last_output=time.monotonic()
+    except KeyboardInterrupt:
+        pass
     finally:
         cap.release()
         if ser: ser.close()

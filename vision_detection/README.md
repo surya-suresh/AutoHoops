@@ -4,13 +4,12 @@ Standalone Python/OpenCV perception for EECS 149/249A AutoHoops. Runs on a lapto
 
 ## 1. Install and run
 
-From this directory, using Python 3.10+:
+From `vision_detection/`, use the same Python environment as the simulator.
+Run the setup script once to create it and install both sets of dependencies.
 
 ```sh
-python3 -m venv .venv
-source .venv/bin/activate   # macOS/Linux; Windows PowerShell: .venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests -v
+../autohoops-sim/setup.sh
+source ../autohoops-sim/.venv/bin/activate
 python synthetic.py
 python vision.py --source synthetic.mp4 --arm-at 4 --masks --log synthetic_log.jsonl
 ```
@@ -20,6 +19,72 @@ Synthetic video has a sinusoidal hoop (2.4 s period), an occlusion, and one ball
 ```sh
 python vision.py --source synthetic.mp4 --arm-at 4 --headless --annotated annotated.mp4 --log synthetic_log.jsonl
 ```
+
+### Live simulator tracking
+
+From the repo root, open the viewer with tracking in its webcam preview.
+
+```sh
+./autohoops-sim/launch.sh viewer --vision
+```
+
+The **Vision tracking** checkbox in **Webcam preview** toggles the hoop and
+ball detections. Check **Vision masks** to show the binary **Hoop mask** and
+**Ball mask** side by side below the feed. From the repo root, use
+`./autohoops-sim/launch.sh viewer --masks` to open them automatically.
+
+The default 1280×720 webcam frames the red rim and the balls beside the
+launcher. Both live workflows default to `config_sim.json`, with a red-rim search region
+and ball color, size, and circularity filters calibrated against the court
+print. The tracker follows one visible resting ball. Testing shots in the
+simulator requires an animated ball trajectory.
+
+For a separate vision window with masks and a log, start the simulator in one
+terminal.
+
+```sh
+./autohoops-sim/launch.sh viewer --stream
+```
+
+In a second terminal at the repo root, start vision.
+
+```sh
+autohoops-sim/.venv/bin/python vision_detection/vision.py \
+  --source sim:autohoops_cam --masks --log vision_sim.jsonl
+```
+
+Keep the webcam preview enabled while the viewer streams. Changing the
+webcam's pose, resolution, or lighting can require recalibrating the search
+regions, color thresholds, and rim-center offset. For a simulator without the
+viewer window, use
+`./autohoops-sim/launch.sh server`.
+
+Vision uses the simulator's capture clock and logs `time_basis: "sim_capture"`
+and the publisher's `source_frame`. Match that index to ground truth
+`frame_index` when evaluating rim tracking. Gaps can occur when the reader
+falls behind. A pause holds the last view, and a clock rewind resets tracking.
+Press Q in the separate vision window or Ctrl+C in its terminal to stop.
+
+### Replay a simulator recording
+
+In the simulator viewer, expand **Recording, export & streaming**. Click
+**Start recording webcam (mp4 + GT jsonl)** and then **Stop recording** when
+you have a clip. The MP4 and companion ground-truth JSONL go in
+`autohoops-sim/outputs/recordings/`.
+
+From the repo root, replace the example filename with your recording and use
+the simulator calibration for MP4 input.
+
+```sh
+autohoops-sim/.venv/bin/python vision_detection/vision.py \
+  --source autohoops-sim/outputs/recordings/webcam_YYYYMMDD_HHMMSS.mp4 \
+  --config vision_detection/config_sim.json --masks \
+  --log vision_sim_replay.jsonl --annotated vision_sim_tracked.mp4
+```
+
+For replay without windows, use `--headless` in place of `--masks`. Replay
+uses the video's time. The companion JSONL retains the simulator's capture
+timestamps.
 
 ## 2. Hardware and calibration
 
@@ -38,10 +103,11 @@ python vision.py --source synthetic.mp4 --arm-at 4 --headless --annotated annota
 | tracking.py | Alpha-beta position/velocity estimator; optional 1D sinusoidal regression |
 | shot.py | One signed lateral image-plane crossing error per armed window; no make/miss claim |
 | calibrate.py | Interactive color, search ROI and marker offset calibration |
-| config.json | All thresholds, filter gains, prediction horizon, serial settings |
+| config.json | Default green-marker and orange-ball thresholds, tracking, and serial settings |
+| config_sim.json | Red rim and orange ball calibration for the default simulator webcam |
 | synthetic.py | Generates reproducible test video and truth CSV |
 | evaluate.py | Compares logs to synthetic truth and reports coverage, RMSE, latency and shot error |
-| tests/test_vision.py | Six deterministic tests for detection, wrapped hue, loss/reacquisition, prediction, shot crossing and no interpolation through missing data |
+| tests/test_vision.py | Tests for detection, wrapped hue, loss and reacquisition, prediction, shot crossing, and live sim timing |
 
 ## 4. Interface for Surya's simulation
 
@@ -57,7 +123,9 @@ if state['hoop'] and state['hoop']['observed'] and state['hoop']['velocity_ready
     # to the simulation/predictor. Convert units and axes before mixing physical quantities.
 ```
 
-Every JSONL line is a `vision_state` schema 1. `t_s` is host-monotonic elapsed time from capture-loop setup for live operation; for replay it is media time (or nominal FPS fallback). A camera's read-completion time is not exposure time; OS/camera buffering introduces unknown delay. `hoop`/`ball` are either null or filtered `x_px,y_px,vx_px_s,vy_px_s,observed,age_s,velocity_ready,measurement`. `measurement` contains raw centroid (offset-corrected for hoop) and contour radius, or null on coasting. Only fresh observed samples with ready velocity should be used for scheduling. `velocity_ready` is a warm-up flag, NOT a validated confidence score. `prediction` may be null, or contains `method`, `target_t_s`, `x_px`, `horizon_s`, and when fitted, `period_s`, `fit_rmse_px`. Sinusoid is just a baseline for cyclic horizontal motion; don't assume the real toy is sinusoidal. The constant-velocity fallback is diagnostic only, particularly near reversals. If using raw observations, Surya should not apply the same filter again unnecessarily. Reset/reinitialize the model if camera or geometry changes. `shot` is an event or null. The signed error is ball x minus hoop x when their image y coordinates cross during downward motion. It is not a true 3D miss distance or score; use IR for ground truth.
+Call `pipeline.reset()` when your source clock restarts or the camera calibration changes.
+
+Every JSONL line is a `vision_state` schema 1. `t_s` uses host-monotonic elapsed time for a physical webcam, the capture clock for a live simulator, or media time (with a nominal FPS fallback) for replay. A camera's read-completion time is not exposure time; OS/camera buffering introduces unknown delay. `hoop`/`ball` are either null or filtered `x_px,y_px,vx_px_s,vy_px_s,observed,age_s,velocity_ready,measurement`. `measurement` contains raw centroid (offset-corrected for hoop) and contour radius, or null on coasting. Only fresh observed samples with ready velocity should be used for scheduling. `velocity_ready` is a warm-up flag, NOT a validated confidence score. `prediction` may be null, or contains `method`, `target_t_s`, `x_px`, `horizon_s`, and when fitted, `period_s`, `fit_rmse_px`. Sinusoid is just a baseline for cyclic horizontal motion; don't assume the real toy is sinusoidal. The constant-velocity fallback is diagnostic only, particularly near reversals. If using raw observations, Surya should not apply the same filter again unnecessarily. Reset/reinitialize the model if camera or geometry changes. `shot` is an event or null. The signed error is ball x minus hoop x when their image y coordinates cross during downward motion. It is not a true 3D miss distance or score; use IR for ground truth.
 
 Coordinate convention: pixel origin top-left, x positive right, y positive down. Simulation may use metres and y up. Align origins and coordinate frames explicitly. Suggested planar conversion: x_m=(x_px-x0_px)*m_per_px; y_m=-(y_px-y0_px)*m_per_px. Validate with physical landmarks. Estimate flight time and launch delay independently from measured tests. For the timing-only control, choose impact time where x_hoop(t_impact) equals calibrated ball impact x, then t_command=t_impact-servo_delay-flight_time. Add processing/communication lead time, only schedule future reachable commands, account for camera frame age; use Pico clock for actual deadline. Do not convert host time to Pico time without synchronization or a measured relative delay protocol. Near reversals, use full model, not error/velocity division. Keep the IR baseline independent.
 
@@ -73,7 +141,7 @@ Windows example `--serial COM5`; Linux `/dev/ttyACM0`. The port must expose the 
 V1,seq,host_elapsed_us,valid,x_px,vx_px_s,read_to_send_us\n
 ```
 
-Valid=1 only when hoop directly observed and velocity initialized. Valid=0 means x/v placeholders must be ignored. `host_elapsed_us` is relative to app start (not Pico epoch). `read_to_send_us` measures host time since read completion and excludes exposure, camera buffering, USB transit and Pico parsing. Packet loss/disconnect is possible; Pico should reject malformed, invalid, out-of-order, or stale packets, reset sequence expectations on reconnection, and use a receive-time watchdog (e.g. 300 ms at 10 Hz). Do not trigger the servo from these packets alone. No Pico code has been modified; agree on parser, clock sync, scheduling message, acknowledgments, interlocks, and manual arming separately. Serial is disabled on recorded input to avoid mixing time domains. The existing repository/firmware has not been inspected or modified.
+Valid=1 only when hoop directly observed and velocity initialized. Valid=0 means x/v placeholders must be ignored. `host_elapsed_us` is relative to app start (not Pico epoch). `read_to_send_us` measures host time since read completion and excludes exposure, camera buffering, USB transit and Pico parsing. Packet loss/disconnect is possible; Pico should reject malformed, invalid, out-of-order, or stale packets, reset sequence expectations on reconnection, and use a receive-time watchdog (e.g. 300 ms at 10 Hz). Do not trigger the servo from these packets alone. No Pico code has been modified; agree on parser, clock sync, scheduling message, acknowledgments, interlocks, and manual arming separately. Serial telemetry requires a physical webcam index. The existing repository/firmware has not been inspected or modified.
 
 ## 6. Evaluation and next steps
 

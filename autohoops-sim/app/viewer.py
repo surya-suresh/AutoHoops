@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import json
 import sys
 import time
 from pathlib import Path
@@ -85,6 +86,14 @@ class Viewer:
         self.preview_on = True
         self.preview_overlay = False
         self.preview_masks = False
+        self.vision_pipeline = None
+        self.vision_state = None
+        self.vision_masks = None
+        self.show_vision_masks = False
+        self.vision_mask_tex = None
+        self.vision_mask_ref = None
+        self.vision_timestamp = None
+        self.vision_camera_model = None
         self.gui_visible = True
         self.keys = set()
         self.last_wall = time.perf_counter()
@@ -255,6 +264,41 @@ class Viewer:
             self.view_cam.local.position = tuple(np.asarray(self.view_cam.local.position) + d * speed)
 
     # ================================================================ webcam
+    def set_vision_tracking(self, enabled):
+        if enabled:
+            vision_root = ROOT.parent / "vision_detection"
+            if str(vision_root) not in sys.path:
+                sys.path.insert(0, str(vision_root))
+            from vision import VisionPipeline, draw
+
+            config = json.loads((vision_root / "config_sim.json").read_text())
+            self.vision_pipeline = VisionPipeline(config)
+            self._draw_vision = draw
+        else:
+            self.vision_pipeline = None
+        self.vision_state = None
+        self.vision_masks = None
+        self.vision_timestamp = None
+        self.vision_camera_model = None
+        self.last_capture_t = -1e9
+
+    def _track_vision(self, img):
+        config = self.vision_pipeline.cfg["camera"]
+        if img.shape[:2] != (config["height"], config["width"]):
+            self.vision_state = None
+            self.vision_masks = None
+            return
+        timestamp = self.webcam.timestamp
+        if self.vision_timestamp is not None and (
+            self.vision_camera_model is not self.webcam.model or timestamp <= self.vision_timestamp
+        ):
+            self.vision_pipeline.reset()
+        self.vision_state, self.vision_masks = self.vision_pipeline.process(img, timestamp)
+        if self.show_vision_masks:
+            self._upload_vision_masks()
+        self.vision_timestamp = timestamp
+        self.vision_camera_model = self.webcam.model
+
     def _capture(self):
         t0 = time.perf_counter()
         need_gt = self.preview_overlay or self.show_gt3d or self.recorder is not None or self.stream is not None
@@ -267,26 +311,40 @@ class Viewer:
             self.recorder.write(img, gt)
         if self.stream is not None:
             self.stream.publish(img, self.sim.t, self.webcam.sequence, to_jsonable(gt) if gt else None)
+        if self.vision_pipeline is not None:
+            self._track_vision(img)
         if self.preview_overlay and gt is not None:
             img = draw_overlay(img, gt, show_mask=self.preview_masks)
+        if self.vision_state is not None:
+            img = self._draw_vision(img.copy(), self.vision_state, show_diagnostics=False)
         self.frame_img = img
         self._update_gt_markers(gt)
         self.webcam_dt_hist = (self.webcam_dt_hist + [time.perf_counter() - t0])[-30:]
         self._upload_preview(img)
 
     def _upload_preview(self, img_bgr):
-        H, W = img_bgr.shape[:2]
-        if self.preview_tex is None or self.preview_tex.size[:2] != (W, H):
-            if self.preview_ref is not None:
-                self.gui.backend.unregister_texture(self.preview_ref)
-            self.preview_tex = self.device.create_texture(
+        rgba = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGBA)
+        self.preview_tex, self.preview_ref = self._upload_rgba(rgba, self.preview_tex, self.preview_ref)
+
+    def _upload_vision_masks(self):
+        if self.vision_masks is not None:
+            rgba = cv2.cvtColor(cv2.hconcat(self.vision_masks), cv2.COLOR_GRAY2RGBA)
+            self.vision_mask_tex, self.vision_mask_ref = self._upload_rgba(
+                rgba, self.vision_mask_tex, self.vision_mask_ref
+            )
+
+    def _upload_rgba(self, rgba, texture, ref):
+        H, W = rgba.shape[:2]
+        if texture is None or texture.size[:2] != (W, H):
+            if ref is not None:
+                self.gui.backend.unregister_texture(ref)
+            texture = self.device.create_texture(
                 size=(W, H, 1), format=wgpu.TextureFormat.rgba8unorm,  # canvas is non-sRGB (bgra8unorm): pass bytes through
                 usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST)
-            self.preview_view = self.preview_tex.create_view()
-            self.preview_ref = self.gui.backend.register_texture(self.preview_view)
-        rgba = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGBA)
-        self.device.queue.write_texture({"texture": self.preview_tex, "mip_level": 0, "origin": (0, 0, 0)},
+            ref = self.gui.backend.register_texture(texture.create_view())
+        self.device.queue.write_texture({"texture": texture, "mip_level": 0, "origin": (0, 0, 0)},
                                         rgba, {"offset": 0, "bytes_per_row": W * 4}, (W, H, 1))
+        return texture, ref
 
     # ================================================================ loop
     def tick(self):
@@ -309,7 +367,11 @@ class Viewer:
     def run(self):
         from rendercanvas.auto import loop
         self.canvas.request_draw(self.tick)
-        loop.run()
+        try:
+            loop.run()
+        finally:
+            if self.stream is not None:
+                self.toggle_stream()
 
     def screenshot(self, path, ticks=5):
         for _ in range(ticks):
@@ -347,7 +409,7 @@ class Viewer:
             pw = min(640, W * 0.42)
             ph = pw * self.webcam.height / self.webcam.width
             imgui.set_next_window_pos(imgui.ImVec2(W - pw - 24, 8), imgui.Cond_.first_use_ever)
-            imgui.set_next_window_size(imgui.ImVec2(pw + 16, ph + 110), imgui.Cond_.first_use_ever)
+            imgui.set_next_window_size(imgui.ImVec2(pw + 16, ph + 146), imgui.Cond_.first_use_ever)
             imgui.begin("Webcam preview (simulated USB camera)")
             avail = imgui.get_content_region_avail().x
             imgui.image(self.preview_ref, imgui.ImVec2(avail, avail * self.webcam.height / self.webcam.width))
@@ -359,10 +421,41 @@ class Viewer:
                 imgui.text(f"GT red rim centre: ({u:.1f}, {v:.1f}) px   depth {h['rim_center_depth_m']:.3f} m   {h['visibility']}")
             _, self.preview_overlay = imgui.checkbox("GT overlay (G)", self.preview_overlay)
             imgui.same_line()
-            _, self.preview_masks = imgui.checkbox("masks", self.preview_masks)
+            _, self.preview_masks = imgui.checkbox("GT masks", self.preview_masks)
             imgui.same_line()
             _, self.show_gt3d = imgui.checkbox("3D GT markers", self.show_gt3d)
+            changed, enabled = imgui.checkbox("Vision tracking", self.vision_pipeline is not None)
+            if changed:
+                self.set_vision_tracking(enabled)
+            if self.vision_pipeline is not None:
+                imgui.same_line()
+                changed, self.show_vision_masks = imgui.checkbox("Vision masks", self.show_vision_masks)
+                if changed and self.show_vision_masks:
+                    self._upload_vision_masks()
+                if self.vision_state is None:
+                    imgui.text_disabled("Vision calibration uses 1280x720")
+                else:
+                    labels = []
+                    for target in ("hoop", "ball"):
+                        track = self.vision_state[target]
+                        labels.append(f"{target.title()} {'tracked' if track and track['observed'] else 'searching'}")
+                    imgui.text("   ".join(labels))
             imgui.end()
+            if self.show_vision_masks and self.vision_masks is not None:
+                self._gui_vision_masks(W - pw - 24, ph + 162, pw)
+
+    def _gui_vision_masks(self, x, y, width):
+        aspect = self.vision_mask_tex.size[1] / self.vision_mask_tex.size[0]
+        imgui.set_next_window_pos(imgui.ImVec2(x, y), imgui.Cond_.first_use_ever)
+        imgui.set_next_window_size(imgui.ImVec2(width + 16, width * aspect + 65), imgui.Cond_.first_use_ever)
+        imgui.begin("Vision masks")
+        avail = imgui.get_content_region_avail().x
+        left = imgui.get_cursor_pos_x()
+        imgui.text("Hoop mask")
+        imgui.same_line(left + avail / 2)
+        imgui.text("Ball mask")
+        imgui.image(self.vision_mask_ref, imgui.ImVec2(avail, avail * aspect))
+        imgui.end()
 
     def _gui_sim(self):
         if not imgui.collapsing_header("Simulation & hoop motion", imgui.TreeNodeFlags_.default_open):
@@ -641,7 +734,7 @@ class Viewer:
             self.status = f"saved {p.relative_to(SIM_ROOT)}"
         if imgui.button("Stop shared-memory stream" if self.stream else "Start shared-memory stream"):
             self.toggle_stream()
-        imgui.text_disabled("external process: LiveCamera('autohoops_cam').read()")
+        imgui.text_disabled("Vision source: sim:autohoops_cam")
 
     # ---------------------------------------------------------------- changes
     def _cfg_change(self, changes):
@@ -692,6 +785,8 @@ def main(argv=None):
     ap.add_argument("--camera", default="configs/camera.yaml")
     ap.add_argument("--size", default="1600x960")
     ap.add_argument("--stream", action="store_true", help="publish webcam frames to shared memory 'autohoops_cam'")
+    ap.add_argument("--vision", action="store_true", help="track the red rim and orange ball in the webcam preview")
+    ap.add_argument("--masks", action="store_true", help="start vision tracking and show both detector masks")
     ap.add_argument("--screenshot", default=None, help="render offscreen and save a screenshot of the full UI, then exit")
     ap.add_argument("--preset", default=None, help="initial inspection view preset number (1-6)")
     ap.add_argument("--overlay", action="store_true", help="start with the GT overlay enabled")
@@ -702,6 +797,9 @@ def main(argv=None):
     if a.preset:
         v.set_preset([p for p in PRESETS if p.startswith(a.preset)][0])
     v.preview_overlay = a.overlay
+    if a.vision or a.masks:
+        v.set_vision_tracking(True)
+    v.show_vision_masks = a.masks
     if a.screenshot:
         v.sim.set_time(0.6)
         v.playing = False

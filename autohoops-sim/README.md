@@ -8,19 +8,25 @@ we can build and test hoop detection and tracking without the real hardware.
 
 ## Setup
 
-Requires macOS on Apple Silicon and Python 3.11–3.13.
+Requires macOS on Apple Silicon and Python 3.12 or 3.13. Run setup from
+`autohoops-sim/`.
 
 ```bash
 ./setup.sh
 ```
 
-This creates a `.venv`, installs the pinned dependencies from
-`requirements.txt`, checks the GPU, and runs the tests.
+This creates a shared environment at `autohoops-sim/.venv`, installs the
+simulator and vision dependencies with the simulator's OpenCV 5.1 pin, checks
+the GPU, and runs both test suites. Use this environment for the
+[vision pipeline](../vision_detection/README.md) too.
 
 ## Running
 
 ```bash
 ./launch.sh                 # interactive 3D viewer
+./launch.sh viewer --vision # track the red rim and orange ball in the webcam preview
+./launch.sh viewer --masks  # start tracking and open the two detector masks
+./launch.sh viewer --stream # stream webcam frames to a separate vision process
 ./launch.sh webcam          # OpenCV window showing the simulated webcam
 ./launch.sh server          # headless webcam streamed over shared memory
 ./launch.sh dataset         # generate a labelled dataset
@@ -30,6 +36,12 @@ This creates a `.venv`, installs the pinned dependencies from
 ./launch.sh test            # run the test suite
 ./launch.sh assets          # export the model as GLB files
 ```
+
+In **Webcam preview**, use **Vision tracking** to show both tracks and
+**Vision masks** to inspect the detector's binary masks. With **GT overlay (G)**
+enabled, **GT masks** colors the simulator's labeled hoop regions. See the vision
+guide for [live tracking](../vision_detection/README.md#live-simulator-tracking)
+and [replaying a webcam recording](../vision_detection/README.md#replay-a-simulator-recording).
 
 ### Viewer controls
 
