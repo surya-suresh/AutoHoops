@@ -31,6 +31,9 @@ the GPU, and runs both test suites. Use this environment for the
 ./launch.sh viewer --auto-shoot --masks  # time red-lane shots from the webcam
 ./launch.sh viewer --stream # stream webcam frames to a separate vision process
 ./launch.sh mechanism       # inspect the printed servo rig
+./launch.sh mechanism --vision  # track tag, yaw, cup, lever, rim and ball
+./launch.sh mechanism --practice --masks  # L to launch with the tracking preview
+./launch.sh check-vision    # compare five rendered shots to simulator measurements
 ./launch.sh mechanism --practice  # launch with the rig and a stationary hoop
 ./launch.sh check-shot --mechanism  # include the fitted cam delay
 ./launch.sh webcam          # OpenCV window showing the simulated webcam
@@ -254,19 +257,31 @@ reports unusable settings separately from interference in usable ones.
 
 ### Yaw marker and webcam placement
 
-The drive carries an ArUco marker (`DICT_4X4_50`, id 7, 40 mm with a 7 mm quiet zone) on a deck
+The drive carries an ArUco marker (`DICT_4X4_50`, id 7, 36 mm with a 9 mm quiet zone) on a deck
 bolted to the firing gantry, tilted 35° toward the player. It turns with the launcher, so the
 webcam can measure yaw. In the semantic render it is `aruco_marker` (30) and its quiet zone is
 `aruco_quiet` (31). Its pose in the launcher frame is in `assets/mechanism/mechanism.json` → `marker`.
 
-The fitted assembly uses the oblique `mechanism_pose` in `configs/camera.yaml`
-so the raised marker deck leaves the loaded ball visible near zero yaw.
-The red player view remains available with **2**. Camera overrides take
-precedence. Use `./launch.sh mechanism --auto-shoot` for the simulator's
-existing 1280×720 tracking pipeline with the cam delay included. Its
-cup window is calibrated for the centered launcher. The marker yaw study
-is separate from the automatic controller. A moving hoop can change
-direction during the longer forecast, so a release can still miss.
+Run `./launch.sh mechanism --vision` for the red rig. The elevated
+`mechanism_pose` in `configs/camera.yaml` keeps the cup visible throughout
+the ±30° sweep. The preview uses the 1280×720 zero-yaw calibration in
+[`config_sim.json`](../vision_detection/config_sim.json). Keep the simulated
+webcam at that pose and lens setting. The inspection camera can move freely.
+The separate [webcam guide](../vision_detection/RIG.md) covers physical calibration.
+
+The viewer shows measured tag coordinates in camera space, signed yaw,
+occupancy, lever phase and rim motion. A cyan cross marks the cup.
+Press **L** for one cycle or use `./launch.sh mechanism --auto-shoot` to
+wait for a tracked tag, loaded cup at rest and appropriate hoop forecast.
+The forecast includes the cam delay. A moving hoop can reverse during the
+forecast, so a release can still miss.
+
+Run `./launch.sh check-vision --video /tmp/rig.mp4 --log /tmp/rig.json`
+to measure five cycles from −30° to +30° with moving hoops. The check feeds
+only images and timestamps to vision, then scores the results against the
+simulated positions, lever motion, release times and ball flight. An observed
+release is the first frame of lever return. Hidden objects can coast briefly
+and those frames do not count as detections.
 
 | Script | What it does | Output |
 |---|---|---|

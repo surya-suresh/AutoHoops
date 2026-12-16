@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from detection import hsv_mask
+from detection import Detection, hsv_mask
 
 
 def rotation(axis, degrees):
@@ -154,6 +154,15 @@ class LauncherTracker:
         self.pose = RigPose(cfg) if marker.get('zero_corners_px') is not None else None
         self.pressed = False
         self.last_t = None
+
+    def seated_ball(self, state):
+        """Use the matched ball outline even when it touches another orange object."""
+        yaw = state['yaw_deg']
+        point = BALL[int(state['lever_deg'])]
+        x, y = self.pose.project(point[None], yaw)[0]
+        depth = (self.pose.R @ rotation([0, 0, 1], yaw) @ point + self.pose.pivot)[2]
+        radius = BALL_R * self.pose.K[0, 0] / depth
+        return Detection(float(x), float(y), float(radius), float(np.pi * radius**2), 1.)
 
     def phase(self, angle, t):
         # Release is one observed transition. Never infer it across a dropout.

@@ -12,12 +12,7 @@ from vision import VisionPipeline, draw, rig_config
 
 def calibrated_fixture():
     """Known fixed 720p view, independent of the user's camera calibration."""
-    cfg = rig_config()
-    cfg['camera'].update(matrix=[[906.78793348, 0, 639.5], [0, 906.78793348, 359.5], [0, 0, 1]],
-                         distortion=[0.04, -0.09, 0, 0, 0])
-    cfg['launcher']['zero_corners_px'] = [[792.985, 471.403], [844.873, 437.408],
-                                          [882.074, 500.479], [830.954, 536.866]]
-    return cfg
+    return rig_config(simulated=True)
 
 
 def marker_frame(marker_id=7, duplicate=False):
@@ -31,6 +26,24 @@ def marker_frame(marker_id=7, duplicate=False):
 
 
 class RigTests(unittest.TestCase):
+    def test_simulator_calibration_is_separate_and_ignores_spares(self):
+        pipeline = VisionPipeline(rig_config(simulated=True))
+        self.assertIsNone(VisionPipeline(rig_config()).launcher.pose)
+        hsv = np.zeros((720, 1280, 3), np.uint8)
+        # A larger stationary ball must not take over the moving ball track.
+        cv2.circle(hsv, (550, 460), 24, (13, 210, 240), -1)
+        empty = dict(ball_in_cup=False)
+        self.assertIsNone(pipeline._track_ball(hsv, empty, 0)[0])
+        loaded = dict(ball_in_cup=True, lever_deg=0, yaw_deg=0)
+        seated, _ = pipeline._track_ball(hsv, loaded, .03)
+        self.assertGreater(seated["x_px"], 700)
+        cv2.circle(hsv, (680, 360), 18, (13, 210, 240), -1)
+        flying, _ = pipeline._track_ball(hsv, empty, .06)
+        self.assertAlmostEqual(flying["x_px"], 680, delta=1)
+        self.assertIsNone(pipeline._track_ball(hsv, empty, .8)[0])
+        pipeline.reset()
+        self.assertIsNone(pipeline._track_ball(hsv, empty, 0)[0])
+
     def test_red_launcher_is_larger_than_rim(self):
         cfg = rig_config()
         frame = np.zeros((720, 1280, 3), np.uint8)

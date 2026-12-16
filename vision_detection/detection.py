@@ -39,8 +39,12 @@ def color_mask(hsv, cfg):
     return mask
 
 
-def detect(hsv, cfg, expected=None):
+def detect(hsv, cfg, expected=None, *, background=None):
     mask = color_mask(hsv, cfg)
+    if background is not None:
+        # Separate a ball in flight from the stationary orange rails and spares.
+        mask = cv2.subtract(mask, background)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     method = cv2.CHAIN_APPROX_NONE if cfg.get('rim') else cv2.CHAIN_APPROX_SIMPLE
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, method)
     candidates = []
@@ -62,7 +66,12 @@ def detect(hsv, cfg, expected=None):
             # red handles and thin red artwork before initializing the track.
             board = hsv[max(0, top - round(0.7 * width)):top, left:left + width]
             white = (board[:, :, 1] < 80) & (board[:, :, 2] > 150)
-            if white.mean() < cfg['min_white']:
+            # A flying ball can briefly cover part of the backboard. Only
+            # relax this check when the existing track also gates the location.
+            min_white = cfg['min_white']
+            if expected is not None:
+                min_white = cfg.get('min_white_tracked', min_white)
+            if white.mean() < min_white:
                 continue
             x = left + (width - 1) / 2 + ox
             # The widest points are on the rim even in a near side view.

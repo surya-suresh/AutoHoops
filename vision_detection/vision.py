@@ -3,7 +3,7 @@ import argparse, json, math, sys, time
 from pathlib import Path
 import cv2
 import numpy as np
-from detection import detect
+from detection import color_mask, detect
 from launcher import LauncherTracker
 from tracking import Tracker, HoopModel
 from shot import ShotEstimator
@@ -11,8 +11,14 @@ from shot import ShotEstimator
 SIM_SOURCE_PREFIX = 'sim:'
 
 
-def rig_config():
-    return json.loads(Path(__file__).with_name('config_rig.json').read_text())
+def rig_config(*, simulated=False):
+    cfg = json.loads(Path(__file__).with_name('config_rig.json').read_text())
+    if simulated:
+        sim = json.loads(Path(__file__).with_name('config_sim.json').read_text())
+        for key, options in sim['rig'].items():
+            cfg[key].update(options)
+        cfg['prediction'].update(sim['shooting']['prediction'])
+    return cfg
 
 
 class VisionPipeline:
@@ -26,11 +32,33 @@ class VisionPipeline:
         self.model = HoopModel(self.cfg['prediction'])
         self.shot = ShotEstimator(self.cfg['shot'])
         self.launcher = LauncherTracker(self.cfg) if 'launcher' in self.cfg else None
+        self.loaded_mask = None
+        self.last_loaded_t = None
+        self.was_loaded = False
 
     def on_launch(self, t):
         """Start a crossing window and reacquire the ball after the velocity jump."""
         self.ball = Tracker(self.cfg['ball'])
         self.shot.arm(t)
+
+    def _track_ball(self, hsv, launcher, t):
+        cfg = self.cfg['ball']
+        if launcher is not None and cfg.get('track_from_cup'):
+            loaded = launcher['ball_in_cup'] is True
+            if loaded != self.was_loaded:
+                # Do not extrapolate the flight into reload or vice versa.
+                self.ball = Tracker(cfg)
+                self.was_loaded = loaded
+            if loaded:
+                mask = color_mask(hsv, cfg)
+                self.last_loaded_t = t
+                self.loaded_mask = cv2.dilate(mask, np.ones((3, 3), np.uint8))
+                return self.ball.update(t, self.launcher.seated_ball(launcher)), mask
+            if self.last_loaded_t is None or t - self.last_loaded_t > cfg['max_flight_s']:
+                # Ignore spares and rail motion outside the flight window.
+                return None, color_mask(hsv, cfg)
+        bd, mask = detect(hsv, cfg, self.ball.expected(t), background=self.loaded_mask)
+        return self.ball.update(t, bd), mask
 
     def process(self,frame,t):
         camera = self.cfg['camera']
@@ -38,8 +66,9 @@ class VisionPipeline:
             raise ValueError('Frame resolution does not match the rig calibration')
         hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
         hd,hm=detect(hsv,self.cfg['hoop'],self.hoop.expected(t))
-        bd,bm=detect(hsv,self.cfg['ball'],self.ball.expected(t))
-        h=self.hoop.update(t,hd); b=self.ball.update(t,bd)
+        launcher = self.launcher.update(frame, hsv, t) if self.launcher else None
+        h=self.hoop.update(t,hd)
+        b,bm=self._track_ball(hsv, launcher, t)
         self.model.update(t,None if hd is None else h['measurement'])
         pred=self.model.predict(t,self.cfg['prediction']['horizon_s'],h)
         event=self.shot.update(t,h,b)
@@ -47,7 +76,7 @@ class VisionPipeline:
                  'prediction':pred,'shot':event}
         if self.launcher:
             state['schema'] = 2
-            state['launcher'] = self.launcher.update(frame, hsv, t)
+            state['launcher'] = launcher
         return state, (hm, bm)
 
 
@@ -124,6 +153,7 @@ def main():
     ap.add_argument('--source',default='0',help='Camera index, video path, or sim:<stream name>')
     ap.add_argument('--config',help='Override the default camera or simulator detection config')
     ap.add_argument('--rig', action='store_true', help='Rev3.3 red rim and ArUco launcher profile')
+    ap.add_argument('--sim-rig', action='store_true', help='Use the fitted simulator webcam calibration for a recording')
     ap.add_argument('--log',default='vision_log.jsonl'); ap.add_argument('--headless',action='store_true')
     ap.add_argument('--masks',action='store_true'); ap.add_argument('--annotated',help='Optional output MP4 (nominal FPS)')
     ap.add_argument('--serial',help='Optional port for hoop-only telemetry; requires matching Pico parser')
@@ -133,8 +163,10 @@ def main():
     if args.serial and not args.source.isdecimal():
         ap.error('--serial requires a physical camera index')
     default_config = Path(__file__).with_name('config_sim.json' if simulated else 'config.json')
-    if args.rig and not args.config:
-        cfg = rig_config()
+    if args.sim_rig and args.source.isdecimal():
+        ap.error('--sim-rig is only for the simulated webcam or its recordings')
+    if (args.rig or args.sim_rig) and not args.config:
+        cfg = rig_config(simulated=simulated or args.sim_rig)
     else:
         cfg = json.loads(Path(args.config or default_config).read_text())
     pipeline = VisionPipeline(cfg)

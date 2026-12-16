@@ -226,6 +226,8 @@ def test_rig_camera_sees_cup_and_waits_for_the_cam():
             sim.step(1 / 30)
             sim.renderer.set_ball_position(None)
         assert shot.attempts == 0
+        assert viewer.vision_state["launcher"]["ball_in_cup"] is False
+        assert viewer.vision_state["ball"] is None
         sim.apply()
         for _ in range(8):
             viewer._capture()
@@ -233,11 +235,62 @@ def test_rig_camera_sees_cup_and_waits_for_the_cam():
                 break
             sim.step(1 / 30)
         assert shot.attempts == 1
+        assert viewer.vision_state["launcher"]["ball_in_cup"] is True
+        assert viewer.vision_state["launcher"]["lever"] == "rest"
         sim.step(.32)
         assert shot.phase(sim.t) == "pressing" and shot.drive.state.shots == 0
         rendered = sim.renderer.nodes["ball_00"].world.matrix[:3, 3]
         assert rendered == pytest.approx(shot.position(sim.t) + shot.world_offset, abs=1e-6)
         sim.step(.5)
         assert (shot.drive.state.shots, shot.makes, shot.attempts) == (1, 1, 1)
+    finally:
+        viewer.canvas.close()
+
+
+def test_rig_webcam_tracks_motion_and_release_without_state_input():
+    from app.viewer import Viewer
+    viewer = Viewer(offscreen=True, mechanism=True)
+    try:
+        viewer.start_practice()
+        viewer.show_gt3d = False
+        viewer.set_vision_tracking(True)
+        assert viewer.preview_on
+        sim, cam = viewer.sim, viewer.webcam
+        drive = sim.launchers["red"]
+        config = viewer.vision_pipeline.cfg["launcher"]
+        marker = sim.product.mechanism["marker"]
+        assert marker["size_m"] == config["size_m"] == .036
+        assert marker["id"] == config["id"] == 7
+        assert marker["size_m"] + 2 * marker["quiet_m"] == pytest.approx(.054)
+        for yaw in (-30, 0, 30):
+            drive.pose(yaw=yaw)
+            sim.step(1 / cam.fps)
+            viewer._capture()
+            assert not cam.gt_enabled
+            state = viewer.vision_state
+            assert state["schema"] == 2
+            assert state["launcher"]["yaw_deg"] == pytest.approx(yaw, abs=.75)
+            assert state["launcher"]["ball_in_cup"] is True
+            assert state["ball"]["observed"] and state["hoop"]["observed"]
+            rim = cam.model.project(sim.hoop_state("red")["rim_center_world"])[0][0]
+            assert [state["hoop"]["x_px"], state["hoop"]["y_px"]] == pytest.approx(rim, abs=3)
+
+        drive.pose(yaw=0)
+        assert sim.shot.release(sim.t)
+        phases = []
+        for _ in range(16):
+            before = drive.state.shots
+            sim.step(1 / cam.fps)
+            viewer._capture()
+            state = viewer.vision_state
+            phases.append(state["launcher"]["lever"])
+            assert (phases[-1] == "release") == (drive.state.shots > before)
+            if sim.shot.phase(sim.t) == "in flight":
+                assert state["launcher"]["ball_in_cup"] is False
+        assert "press" in phases and phases.count("release") == 1
+        assert phases[-1] == "rest" and state["ball"]["observed"]
+        sim.step(1.1)
+        viewer._capture()
+        assert viewer.vision_state["launcher"]["ball_in_cup"] is True
     finally:
         viewer.canvas.close()

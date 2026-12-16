@@ -26,6 +26,37 @@ python vision.py --source synthetic.mp4 --arm-at 4 --headless --annotated annota
 
 ### Live simulator tracking
 
+For the fitted rev3.3 rig, run these commands from the repo root.
+
+```sh
+./autohoops-sim/launch.sh mechanism --vision
+./autohoops-sim/launch.sh mechanism --practice --masks
+./autohoops-sim/launch.sh check-vision
+```
+
+Use **L** in the viewer to launch. Practice mode holds the hoop at center.
+The fitted viewer selects the simulated rig profile automatically. It
+combines the physical rig dimensions with the default simulated camera's
+lens, measured zero corners and search regions. Keep the webcam at the
+default 1280×720 view. Moving the separate inspection camera is fine.
+
+To read the same feed externally, run `./autohoops-sim/launch.sh mechanism --stream`
+or `./autohoops-sim/launch.sh server --mechanism` in one terminal. In another, run
+
+```sh
+autohoops-sim/.venv/bin/python vision_detection/vision.py --rig --source sim:autohoops_cam --masks
+```
+
+For raw recordings of that simulated webcam, use `--sim-rig --source trial.mp4`.
+Capture a few loaded frames before the first release. The tracker fits the seated
+ball outline in the projected cup, then subtracts the last loaded orange mask
+to separate the flying ball from spare balls and orange rails. During tracking
+gaps, check `observed` before treating a position as a measurement. The rig adds
+the [schema 2 launcher fields](RIG.md#reading-a-frame). For a physical webcam,
+`--rig` starts uncalibrated and `--config config_local.json` loads your own setup.
+
+#### Without the fitted mechanism
+
 From the repo root, open the viewer with tracking in its webcam preview.
 
 ```sh

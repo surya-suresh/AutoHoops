@@ -129,8 +129,8 @@
  "marker": {
   "dictionary": "DICT_4X4_50",
   "id": 7,
-  "size_m": 0.04,
-  "quiet_m": 0.007,
+  "size_m": 0.036,
+  "quiet_m": 0.009,
   "tilt_deg": 35.0,
   "adjuster": "gantry",
   "center": [
@@ -155,24 +155,24 @@
   ],
   "corners": [
    [
-    0.054017,
-    0.0,
-    0.154316
+    0.055655,
+    0.002,
+    0.153168
    ],
    [
-    0.054017,
-    0.04,
-    0.154316
+    0.055655,
+    0.038,
+    0.153168
    ],
    [
-    0.086783,
-    0.04,
-    0.131372
+    0.085145,
+    0.038,
+    0.13252
    ],
    [
-    0.086783,
-    0.0,
-    0.131372
+    0.085145,
+    0.002,
+    0.13252
    ]
   ],
   "note": "corners in OpenCV order (top-left, top-right, bottom-right, bottom-left as seen from the camera); frame: origin on the yaw axis at the skirt foot, +x toward the player, +z up; fx/fy at nominal"

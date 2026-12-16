@@ -266,6 +266,12 @@ class RedLaneShot:
         if abs(self.crossing[0] - self.neutral_rim[0]) > self.clearance:
             return False, "Shot falls outside rim depth"
         ball, hoop, pred = state["ball"], state["hoop"], state["prediction"]
+        if self.drive:
+            launcher = state.get("launcher")
+            if not launcher or launcher["status"] != "tracked":
+                return False, "Waiting for the launcher marker"
+            if launcher["ball_in_cup"] is not True or launcher["lever"] != "rest":
+                return False, "Waiting for a loaded cup at rest"
         if not ball or not ball["observed"]:
             return False, "Waiting for the ball in the cup"
         if not hoop or not hoop["observed"] or not hoop["velocity_ready"] or not pred:
