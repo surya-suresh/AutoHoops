@@ -65,7 +65,7 @@ def detect(hsv, cfg, expected=None, *, background=None):
             # Require a white backboard above the basket. Reject the red lever,
             # red handles and thin red artwork before initializing the track.
             board = hsv[max(0, top - round(0.7 * width)):top, left:left + width]
-            white = (board[:, :, 1] < 80) & (board[:, :, 2] > 150)
+            white = (board[:, :, 1] < 80) & (board[:, :, 2] > cfg.get('min_white_value', 150))
             # A flying ball can briefly cover part of the backboard. Only
             # relax this check when the existing track also gates the location.
             min_white = cfg['min_white']

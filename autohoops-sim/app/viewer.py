@@ -27,6 +27,7 @@ import wgpu
 from imgui_bundle import imgui
 
 from simulation.sim import Simulation
+from simulation.motion import hoop_replay
 from simulation.camera import SimulatedCamera, Recorder
 from simulation.camera_model import CameraModel
 from simulation.ground_truth import draw_overlay, to_jsonable
@@ -46,7 +47,7 @@ PRESETS = {  # name: (position, target)
     "9 Launcher side": ((0.32, -0.46, 0.10), (0.32, 0.0, 0.08)),
 }
 RESOLUTIONS = [(640, 480), (1280, 720), (1920, 1080), (800, 600), (1024, 576)]
-MOTION_MODES = ["cam_strokes", "random_strokes", "sinusoidal", "triangle", "constant_speed_bounce", "manual"]
+MOTION_MODES = ["cam_strokes", "random_strokes", "sinusoidal", "triangle", "constant_speed_bounce", "keyframes", "manual"]
 WB_MODES = ["fixed", "auto", "off"]
 TABLES = list(WOOD_PRESETS.keys())
 
@@ -591,10 +592,13 @@ class Viewer:
         if ch:
             mc["speed_scale"] = v
             s.set_motion_config(mc)
-        ch, v = imgui.slider_float("travel (mm)", float(mc.get("travel_m", 0.06)) * 1000, 5, 88, "%.1f")
-        if ch:
-            mc["travel_m"] = v / 1000
-            s.set_motion_config(mc)
+        if s.motion.mode == "keyframes":
+            imgui.text(f"Recorded motion   {mc['keyframes'].get('csv', 'inline points')}")
+        else:
+            ch, v = imgui.slider_float("travel (mm)", s.motion.travel * 1000, 5, 88, "%.1f")
+            if ch:
+                mc["travel_m"] = v / 1000
+                s.set_motion_config(mc)
         ch, v = imgui.input_int("motion seed", int(mc.get("seed", 0)))
         if ch:
             mc["seed"] = v
@@ -998,6 +1002,7 @@ def main(argv=None):
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--auto-shoot", action="store_true", help="use webcam tracking to time shots from the simulated red cup")
     mode.add_argument("--practice", action="store_true", help="inspect a centered red-lane shot in slow motion, L to launch")
+    ap.add_argument("--hoop-replay", choices=("1032", "1033"), help="replay the measured hoop offsets from one recording")
     ap.add_argument("--screenshot", default=None, help="render offscreen and save a screenshot of the full UI, then exit")
     ap.add_argument("--preset", choices=list("123456789"), help="initial inspection view preset number")
     ap.add_argument("--overlay", action="store_true", help="start with the GT overlay enabled")
@@ -1006,8 +1011,12 @@ def main(argv=None):
     ap.add_argument("--yaw", type=float, default=0.0, help="with --mechanism: launcher yaw in degrees")
     ap.add_argument("--run-seconds", type=float, default=0, help="close the window after N seconds (smoke tests)")
     a = ap.parse_args(argv)
+    if a.practice and a.hoop_replay:
+        ap.error("--practice centers the hoop and cannot be used with --hoop-replay")
     w, h = map(int, a.size.lower().split("x"))
     v = Viewer((w, h), offscreen=a.screenshot is not None, quality=a.quality, camera_config=a.camera, stream=a.stream, mechanism=a.mechanism)
+    if a.hoop_replay:
+        v.sim.set_motion_config({**v.sim.motion_cfg, **hoop_replay(a.hoop_replay)}, keep_time=False)
     if a.practice:
         v.start_practice()
     elif "red" in v.sim.launchers:

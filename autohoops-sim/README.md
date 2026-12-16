@@ -187,21 +187,44 @@ All settings are YAML files in `configs/`:
 
 ## Hoop motion
 
-The default `cam_strokes` mode reproduces the motion measured from video of a
-real unit:
-- a 2.4 s cycle of alternating long and short strokes;
-- each stroke has a slow outbound move and a fast return;
-- the two hoops move as mirror images.
+The default `cam_strokes` loop starts on the red player's right at +34 mm.
+It sweeps left to −27 mm, snaps back past its resting point to +38 mm,
+settles, then makes a shorter sweep to +3 mm and back. The pair takes
+**2.831 seconds** at speed scale 1. The blue side mirrors this motion in
+its own lane frame. Only the red side was measured.
 
-Other modes:
-- `random_strokes`
-- `sinusoidal`
-- `triangle`
-- `constant_speed_bounce`
-- `keyframes` (replay from a CSV)
-- `manual`
+For a frame-by-frame comparison, play one recording's measured lateral
+offsets from its original starting phase. The last sample holds until **Reset**.
 
-Motion is a function of time, so it doesn't depend on frame rate.
+```sh
+./launch.sh mechanism --vision --preset 2 --hoop-replay 1032
+./launch.sh mechanism --vision --preset 2 --hoop-replay 1033
+```
+
+The [motion data](configs/hoop/) contains only timestamps and lateral
+positions in metres. For each 30 fps frame, the white backboard and display
+were located relative to the fixed EastPoint lettering, correcting for camera
+roll using the tower top and for scale using the modeled 84 mm board width.
+The side net obscured the board edge in frames 121, 122 and 376 of IMG_1033
+(zero-based), so those use the display center. These are video estimates.
+
+`cycle.csv` fits the 16 long returns across both clips with a single
+shape-preserving cubic curve. The time offsets below align the two different
+recording starts to the repeating curve. No per-cycle timing correction is
+applied. The motor varies slightly, so the largest differences occur during
+the fast return. Use the replays for the individual cycles.
+
+| Clip | Frames | Loop time offset | Mean absolute error | 95th percentile | Maximum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| IMG_1032 | 550 | −0.544 s | 0.99 mm | 3.14 mm | 15.03 mm |
+| IMG_1033 | 877 | +0.085 s | 1.01 mm | 3.17 mm | 11.69 mm |
+
+Run `./launch.sh test -k motion` to check all samples. In
+`configs/hoop_motion.yaml`, `travel_m` controls the full envelope including
+rebound. Supplying an explicit `strokes` list selects the original ramp
+model. Other modes include `random_strokes`, `sinusoidal`, `triangle`,
+`constant_speed_bounce`, `keyframes` and `manual`. Motion uses elapsed
+simulation time and is independent of the viewer frame rate.
 
 ## Servo launcher drive
 

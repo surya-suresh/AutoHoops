@@ -63,6 +63,33 @@ use a recording from the same fixed camera at the calibrated resolution.
 .venv/bin/python -B -m unittest discover -s tests -q
 ```
 
+## Camera placement and 3D transforms
+
+The mounting position above is a starting point. Use any fixed view where the
+rim, lever and all four tag corners stay visible and the backboard appears
+above the rim. At center, **Z** uses the calibrated lens, 36 mm square and
+known deck geometry to locate the launcher pivot and zero orientation in
+camera coordinates. Each new yaw rotates about that pivot. The lever still
+needs its own visual measurement. Two visible copies of ID 7 are ambiguous
+and the current detector rejects them.
+
+The current hoop output is in pixels. To recover a 3D rim pose, choose one
+of these extensions.
+
+- **One tag and a measured rail.** Keep ID 7 on the launcher. Measure the
+  rim center at both rail endpoints in the zeroed base frame and the rim's
+  fixed orientation. Project that line into the camera and fit the lateral
+  position to each detected rim center. Choose a view where the endpoints
+  are well separated. One physical tag can be moved between known mounts
+  during setup if the camera and base stay fixed.
+- **Two simultaneous tags.** Keep ID 7 on the launcher and use ID 8 from
+  the same dictionary on the moving backboard. Measure the rigid transform
+  from each tag to its part, including rotation. With `T_A_B` mapping
+  coordinates from B into A, compute `T_camera_rim = T_camera_8 @ T_8_rim`
+  and `T_launcher_rim = inverse(T_camera_launcher) @ T_camera_rim`.
+  This requires adding a second pose solve to the detector. A stationary
+  housing tag alone would miss the carriage motion.
+
 ## Reading a frame
 
 The rig profile writes schema 2 JSON, one record per captured frame.

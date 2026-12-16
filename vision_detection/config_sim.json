@@ -15,7 +15,7 @@
     "launcher": {
       "zero_corners_px": [[792.985, 471.403], [844.873, 437.408], [882.074, 500.479], [830.954, 536.866]]
     },
-    "hoop": {"roi": [330, 75, 300, 220], "offset_px": [-1.0, 0.8], "min_white_tracked": 0.22,
+    "hoop": {"roi": [330, 75, 300, 220], "offset_px": [-1.0, 0.8], "min_white_value": 150, "min_white_tracked": 0.22,
              "alpha": 0.99, "beta": 1.15},
     "ball": {"track_from_cup": true, "max_flight_s": 0.6, "roi": [240, 0, 565, 608], "min_area": 300,
              "max_area": 3100, "min_circularity": 0.30, "gate_px": 220,

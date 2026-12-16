@@ -65,6 +65,15 @@ class RigTests(unittest.TestCase):
         self.assertAlmostEqual(state['hoop']['vx_px_s'], 120, delta=3)
         self.assertEqual(draw(image.copy(), state).shape, image.shape)
 
+    def test_dim_backboard_and_dark_housing(self):
+        cfg = rig_config()
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        cv2.rectangle(frame, (350, 200), (450, 278), (0, 0, 240), -1)
+        for value, visible in [(60, False), (135, True)]:
+            frame[100:200, 320:480] = value
+            state, _ = VisionPipeline(cfg).process(frame, 0)
+            self.assertEqual(state['hoop'] is not None, visible)
+
     def test_cup_occupancy_and_lever_from_pixels(self):
         cfg = calibrated_fixture()
         pose = RigPose(cfg)

@@ -10,7 +10,7 @@
   "hoop": {"rim": true, "hsv_low": [170, 105, 60], "hsv_high": [8, 255, 255],
     "min_area": 350, "max_area": 35000, "min_circularity": 0.10,
     "roi": null, "offset_px": [0, 0], "rim_band_offset_fraction": 0.035,
-    "min_white": 0.36, "gate_px": 85, "max_gap_s": 0.15, "alpha": 0.9, "beta": 0.4},
+    "min_white": 0.36, "min_white_value": 125, "gate_px": 85, "max_gap_s": 0.15, "alpha": 0.9, "beta": 0.4},
   "ball": {"hsv_low": [9, 120, 85], "hsv_high": [16, 255, 255], "min_area": 260, "max_area": 2300, "min_circularity": 0.6, "roi": null, "offset_px": [0, 0], "gate_px": 75, "max_gap_s": 0.15, "alpha": 0.85, "beta": 0.20},
   "prediction": {"period_min_s": 0.7, "period_max_s": 6.0, "history_s": 15.0, "fit_interval_s": 0.2, "max_rmse_px": 8.0, "max_horizon_s": 1.0, "horizon_s": 0.35},
   "shot": {"max_duration_s": 2.0, "max_pair_gap_s": 0.12, "min_relative_down_speed_px_s": 30.0},
