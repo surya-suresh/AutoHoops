@@ -196,7 +196,9 @@ class SimulatedCamera:
         plan = self._render_plan()
         ssaa = int(self.sim.quality.get("ssaa", 1))
         mb = self.cfg.get("sensor", {}).get("motion_blur", {}) or {}
-        n_sub = int(mb.get("samples", 1)) if mb.get("enabled", False) and self.sim.motor_on and not self.sim.paused else 1
+        shot = self.sim.shot
+        moving = self.sim.motor_on or (shot is not None and shot.phase(self.sim.t) in ("pressing", "in flight"))
+        n_sub = int(mb.get("samples", 1)) if mb.get("enabled", False) and moving and not self.sim.paused else 1
         if n_sub <= 1:
             img = r.render_linear(m, plan["width"], plan["height"], plan["K"], ssaa)
         else:
@@ -204,8 +206,7 @@ class SimulatedCamera:
             offs = (np.arange(n_sub) + 0.5) / n_sub * T - T / 2   # centred on the frame timestamp
             acc = None
             for dtau in offs:
-                for side in ("red", "blue"):
-                    r.set_hoop_offset(side, self.sim.hoop_offset(side, self.sim.motion_t + dtau))
+                self.sim.apply(dtau)
                 im = r.render_linear(m, plan["width"], plan["height"], plan["K"], ssaa)
                 acc = im if acc is None else acc + im
             img = acc / n_sub

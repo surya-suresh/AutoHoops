@@ -5,62 +5,97 @@
 overall:
   length: 0.7112        # 28 in (listed)
   width: 0.1905         # 7.5 in (listed)
-  height: 0.2286        # 9 in (listed); taken as the top of the backboard
+  height: 0.2300        # estimated top of arch from IMG_1025
 
 tower:
-  width: 0.176          # side-to-side width of the centre tower
-  depth: 0.050          # thickness along the lanes
-  height: 0.206         # top surface; the backboards stick out ~2 cm above it
+  width: 0.184          # side-to-side width of the centre tower
+  depth: 0.026          # estimated from the narrow upper tower in IMG_1022/1025
+  height: 0.2275        # black housing, estimated from side and overhead views
   corner_radius: 0.006
-  apron_top_z: 0.104    # where the sloped "EastPoint" apron meets the vertical face
-  apron_reach: 0.050    # how far the apron's foot sticks out from the tower face
-  slot_z: 0.170         # height of the horizontal carriage slot
+  apron_top_z: 0.088    # where the sloped "EastPoint" apron meets the vertical face
+  apron_reach: 0.017    # how far the apron's foot sticks out from the tower face
+  slot_z: 0.184         # height of the horizontal carriage slot
   slot_length: 0.124
   slot_height: 0.0055
   buttons:
     count: 4            # power / start / sound / reset
     diameter: 0.0085
-    height: 0.0045
-    y_positions: [-0.030, -0.0135, 0.003, 0.0195]  # red player's left -> right
-    x_from_red_face: -0.008  # buttons sit near the red-side edge of the top
+    height: 0.0025
+    y_positions: [-0.0231, -0.0077, 0.0077, 0.0231]  # red player's left -> right
+    x_from_red_face: -0.013  # centered across the tower seam
 
 base:
-  rim_height: 0.034     # top of the base tray above the table
-  end_corner_radius: 0.085  # rounded launcher end
-  wall_thickness: 0.004
-  deck_thickness: 0.014
+  rim_height: 0.023     # deck at the swivel, IMG_1023 and IMG_1025
+  rail_top_at_tower: 0.046  # side walls rise toward the black tower
+  wall_thickness: 0.0025
+  deck_thickness: 0.004
+  # Plan outline of the launcher end, relative to the launcher's yaw axis (x toward the
+  # player, half the outline, mirrored in y). From the underside photos. The base tapers
+  # in a straight line from overall.width at the tower to the first point.
+  end_outline: [[-0.057, 0.0755], [-0.020, 0.0725], [0.015, 0.0675], [0.038, 0.053], [0.048, 0.038], [0.053, 0.020], [0.0545, 0.0]]
   foot_arch:            # cut-out in the side walls that leaves a foot at each end
     start_from_tower: 0.040
-    end_from_tower: 0.250
+    end_from_tower: 0.219   # the launcher end's full-height skirt starts here
     height: 0.011
     ramp: 0.010
-  court:
-    width: 0.140        # printed court insert
-    start_from_tower: 0.000
-    length: 0.250       # tower face to the end of the print
-    z_at_tower: 0.030   # slopes down toward the player so balls roll back
-    z_at_end: 0.023
-  gully_floor_z: 0.020  # ball-return gully between the court and the launcher
+  court:                # printed insert, runs right up to the launcher (no gully)
+    width_at_tower: 0.164
+    width_at_end: 0.128
+    end_from_launcher: 0.0479   # court edge to the launcher's yaw axis
+    z_at_tower: 0.033   # court insert below the rails, estimated from overhead views
+    z_at_end: 0.015
 
+# Launcher and tray based on mechanism-rev3.3 (25c63da). Side views in IMG_1023
+# and IMG_1025 suggest a steeper resting plate. Heights remain estimates.
+# x is measured from the yaw axis toward the player. Keys ending in _z in the lever and
+# hinge blocks are heights above the deck (base.rim_height).
 launcher:
-  center_from_end: 0.052    # pod centre, measured from the rounded end
-  pod_outer_radius: 0.044
-  pod_inner_radius: 0.036
-  pod_top_z: 0.045
-  turntable_radius: 0.034
-  turntable_top_z: 0.051
-  arm_length: 0.082         # spring-loaded swivel lever
-  arm_width: 0.026
-  arm_pitch_deg: 8          # lever angle at rest (player end raised)
-  arm_post_height: 0.016    # the lever pivots on a post above the disc
-  cup_radius: 0.0165        # ball cup at the lever tip
-  yaw_deg: 0.0              # launcher swivel angle
+  center_from_end: 0.0545   # yaw axis to the rounded end
+  yaw_deg: 0.0
+  yaw_hard_stop_deg: 35.55  # hooks meet the ends of their slots
+  pod_outer_radius: 0.0449
+  pod_inner_radius: 0.0332
+  pod_top_z: 0.0320         # above the table
+  cup_floor_z: 0.0123       # floor under the turntable, above the table
+  turntable_radius: 0.0306
+  turntable_edge_z: 0.0076  # above the deck
+  turntable_crown: 0.0015
+  hooks:                    # the two blue snap hooks that show under the base
+    outer_r: 0.0313
+    inner_r: 0.0277
+    half_angle_deg: 12.55
+    protrusion: 0.0030      # below the cup floor
+    slot_half_angle_deg: 48.1
+  hinge:                    # at the tower side of the turntable
+    x: -0.0369
+    z: 0.0174               # rev 3.3 side photos (was 0.0222)
+    radius: 0.0051
+    bracket_half_width: 0.0185
+    bracket_inner: 0.0115
+    bracket_rear_x: -0.0420
+    bracket_bottom_z: 0.0133
+  arm:                      # lever at rest, about 13 deg nose-up
+    half_width: 0.0183
+    start_x: -0.0333
+    start_z: 0.0234
+    tip_x: 0.0454
+    tip_z: 0.0416
+    thickness: 0.0045
+    cup_x: 0.0258
+    cup_radius: 0.0116
+    cup_depth: 0.0085
+    tab_half_width: 0.0068
+    tab_end_x: 0.0559       # this end is what the finger (or the cam) presses (rev 3.3 photos)
+    tab_top_z: 0.0417
+    tab_lip_z: 0.0350
+    post_x: 0.0115
+    max_drop: 0.0124        # hand-pressed tab travel (rev 3.3 photos, +-3.5 mm; the hard stop was not seen)
 
 hoop:
-  board_width: 0.088
-  board_height: 0.100       # including the arched top
-  board_thickness: 0.013    # hollow box holding the LED display
-  board_bottom_z: 0.1286    # overall.height - board_height
+  board_width: 0.084
+  board_height: 0.097       # including the arched top
+  board_thickness: 0.016    # hollow box holding the LED display
+  board_bottom_z: 0.1330    # overall.height - board_height
   board_arch_sagitta: 0.010 # the top edge is a shallow arc
   board_corner_radius: 0.012
   board_gap: 0.003          # gap between the board and the tower face
@@ -70,14 +105,14 @@ hoop:
     center_from_bottom: 0.067
     frame_margin: 0.007     # red frame around the window
   rim:
-    outer_diameter: 0.066
-    radial_width: 0.0042    # ring thickness seen from above
+    outer_diameter: 0.059    # IMG_1018 to IMG_1020
+    radial_width: 0.0050    # ring thickness seen from above
     band_height: 0.0060
-    top_z: 0.1530           # rim top above the table
-    clearance_to_board: 0.004
+    top_z: 0.1700           # rim top above the table
+    clearance_to_board: 0.0096  # closes the 230 mm swivel-to-rim survey at nominal dimensions
   net:                      # rigid moulded plastic, same colour as the rim
-    height: 0.050
-    bottom_diameter: 0.046
+    height: 0.039          # side-view estimate from IMG_1025
+    bottom_diameter: 0.032
     columns: 12             # diamonds around
     rows: 3
     bar_width: 0.0022
@@ -87,7 +122,7 @@ hoop:
     diameter: 0.014
     length: 0.020
     y_offset: -0.008
-  mechanical_travel: 0.088  # tower width - board width
+  mechanical_travel: 0.088  # envelope in the original model
 
 side_nets:
   offset_from_tower_side: 0.0  # outer face flush with the tower's side wall
@@ -104,10 +139,19 @@ side_nets:
   lattice_bar_thickness: 0.0025
 
 balls:
-  diameter: 0.025
+  diameter: 0.025           # IMG_1017, approximate after perspective correction
+  mass_g: 3.0               # provisional grams per ball, replace after weighing (null for per-gram results)
   count: 8
   placed_on_court: 5        # balls resting in the red lane
   placed_on_court_blue: 3
+
+# Fixed release calibration in SI units. See outputs/launch_calibration.
+# These are independent of subsequent changes to the hoop or lever geometry.
+shot:
+  forward_mps: 0.707
+  up_mps: 2.066
+  energy_scale: 1.0         # relative translational kinetic energy, not a flex reading
+  reload_s: 0.60
 
 graphics:
   logo_text: "EastPoint"    # "REC-TEK" for the Rec-Tek version

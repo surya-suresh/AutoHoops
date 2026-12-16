@@ -280,6 +280,12 @@ class SimRenderer:
         self._env_map = gfx.Texture(data, dim=2, size=(size, size, 6), generate_mipmaps=True, colorspace="physical")
 
     # ------------------------------------------------------------- dynamic
+    def set_ball_position(self, position):
+        ball = self.nodes["ball_00"]
+        ball.visible = position is not None
+        if ball.visible:
+            ball.local.position = position
+
     def set_hoop_offset(self, side: str, s: float):
         o = self._hoop_origin[side]
         self.nodes[f"hoop_{side}"].local.position = (o[0], o[1] + s, o[2])
@@ -287,6 +293,12 @@ class SimRenderer:
     def set_launcher_yaw(self, side: str, yaw_deg: float):
         from .product.geometry import Rz
         self.nodes[f"launcher_turntable_{side}"].local.matrix = Rz(np.radians(yaw_deg))
+
+    def set_launcher_pose(self, side, yaw_deg, lever_rad):
+        from .product.geometry import Ry
+        self.set_launcher_yaw(side, yaw_deg)
+        name = f"launcher_lever_{side}"
+        self.nodes[name].local.matrix = self.product.part(name).matrix @ Ry(lever_rad)
 
     def set_led_text(self, side: str, text: str):
         from .product.textures import led_display_texture

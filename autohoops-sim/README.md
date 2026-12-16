@@ -24,8 +24,11 @@ the GPU, and runs both test suites. Use this environment for the
 
 ```bash
 ./launch.sh                 # interactive 3D viewer
+./launch.sh viewer --practice  # inspect a centered shot, L to launch
+./launch.sh check-shot         # report geometry, timing and estimated force
 ./launch.sh viewer --vision # track the red rim and orange ball in the webcam preview
 ./launch.sh viewer --masks  # start tracking and open the two detector masks
+./launch.sh viewer --auto-shoot --masks  # time red-lane shots from the webcam
 ./launch.sh viewer --stream # stream webcam frames to a separate vision process
 ./launch.sh webcam          # OpenCV window showing the simulated webcam
 ./launch.sh server          # headless webcam streamed over shared memory
@@ -43,13 +46,66 @@ enabled, **GT masks** colors the simulator's labeled hoop regions. See the visio
 guide for [live tracking](../vision_detection/README.md#live-simulator-tracking)
 and [replaying a webcam recording](../vision_detection/README.md#replay-a-simulator-recording).
 
+### Inspecting a shot
+
+Run `./launch.sh viewer --practice` for the red lane at 0.35× speed. The rim starts
+centered and stationary. The removable side panels are hidden as in the measurement
+videos. Press **L** to launch and **7** for the flight view. Drag **manual position**
+to move the hoop. The panel displays both the 230 mm distance along the lane and
+the current horizontal distance from the swivel axis to the rim center. Turning
+the launcher moves the ball around the axis, leaving those distances unchanged.
+
+While loaded, change **Yaw**, **Release energy** and **Ball mass (g)**. The
+provisional 3 g value lives in [product.yaml](configs/product.yaml) under
+`balls.mass_g`. Editing that file persists across restarts. By default the speed
+stays fixed when you change mass and the force estimate updates. Select **Keep
+force fixed when changing mass** to see the trajectory change instead, within
+the slider limits. **Reference shot** restores zero yaw and 1× energy. The
+energy setting is a proxy for the unknown effect of extra flex after the stop.
+
+The following commands work without opening the viewer.
+
+```bash
+./launch.sh check-shot --plot outputs/launch_calibration/reference.png
+./launch.sh check-shot --offset-mm 27.5
+./launch.sh check-shot --mass-g 3 --force-n 0.835
+./launch.sh check-shot --energy 0.94 --yaw-deg 0 --tab-drop-mm 12.4
+./launch.sh check-shot --clip-median
+```
+
+The first command compares a centered reference to 30 flight estimates.
+The last uses the median velocity components inferred from the recording.
+See [measurements and assumptions](outputs/launch_calibration/README.md)
+for the dimensions, a video comparison and the limits of the force estimate.
+
+### Automatic shooting
+
+Run `./launch.sh viewer --auto-shoot` or enable **Auto shoot (red lane)**.
+Keep **live preview** enabled at the calibrated 1280×720 resolution. The
+controller looks for a ball in the cup and a current red-rim observation
+with a velocity estimate. It forecasts the hoop at the descending crossing
+time computed from the actual shot, about 362 ms for the reference. The
+lateral gate uses half the radial clearance. The moving-hoop test scores
+at 30 Hz and clips the rim at 10 Hz for the same starting phase. Predictions
+can be unreliable near reversals. Space pauses the simulation and reset
+starts a fresh score.
+
+Both modes check the moving rim band and a box around the backboard at
+intervals of at most 0.5 ms during flight. A clean pass requires the entire
+ball to clear the band. A contact ends the attempt. After a clean pass the
+simulation guides the ball toward the net outlet and reloads automatically.
+Bounces, spin, air drag, net deformation and servo delay are unmodeled.
+The manual press animation is illustrative. Automatic mode releases
+immediately on a qualifying forecast.
+
 ### Viewer controls
 
 | Input | Action |
 |---|---|
 | Left drag / right drag / scroll | Orbit / pan / zoom |
 | W A S D, Q E (Shift = faster) | Fly the view camera |
-| 1–6, R, V | Preset views, reset view, jump to the webcam's viewpoint |
+| 1–7, R, V | Preset views, reset view, jump to the webcam's viewpoint |
+| L | Press and launch in manual mode |
 | Space, `.` | Pause/resume, single step |
 | F, G, H | Toggle webcam frustum, label overlay, GUI |
 

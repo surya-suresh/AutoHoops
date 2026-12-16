@@ -2,7 +2,7 @@
 
 Run with ./launch.sh. Mouse: left-drag orbit, right-drag pan, scroll zoom.
 Keys: WASD/QE fly (Shift faster), Space pause, . step, R reset view,
-1-6 preset views, V webcam viewpoint, F frustum, G label overlay, H hide GUI.
+1-7 preset views, V webcam viewpoint, F frustum, G label overlay, H hide GUI.
 
 The view camera is separate from the simulated webcam, which is set up in the
 "Webcam" panel or configs/camera.yaml.
@@ -40,6 +40,7 @@ PRESETS = {  # name: (position, target)
     "4 Side": ((0.0, -0.85, 0.22), (0.0, 0.0, 0.10)),
     "5 Hoop close-up": ((0.22, 0.10, 0.20), (0.035, 0.0, 0.16)),
     "6 Blue player": ((-0.75, 0.0, 0.26), (-0.05, 0.0, 0.14)),
+    "7 Red flight": ((0.165, -0.59, 0.21), (0.106, 0.0, 0.16)),
 }
 RESOLUTIONS = [(640, 480), (1280, 720), (1920, 1080), (800, 600), (1024, 576)]
 MOTION_MODES = ["cam_strokes", "random_strokes", "sinusoidal", "triangle", "constant_speed_bounce", "manual"]
@@ -94,6 +95,11 @@ class Viewer:
         self.vision_mask_ref = None
         self.vision_timestamp = None
         self.vision_camera_model = None
+        self.shot_status = ""
+        self.auto_shooting = False
+        self.hold_ball_force = False
+        self.arc = None
+        self.show_arc = True
         self.gui_visible = True
         self.keys = set()
         self.last_wall = time.perf_counter()
@@ -233,8 +239,10 @@ class Viewer:
             self.last_capture_t = -1e9
         elif k == "r":
             self.set_preset("1 Hero 3/4")
-        elif k in "123456" and len(k) == 1:
+        elif k in "1234567" and len(k) == 1:
             self.set_preset([p for p in PRESETS if p.startswith(k)][0])
+        elif k == "l" and self.sim.shot is not None and not self.auto_shooting:
+            self.sim.shot.release(self.sim.t, wind_up=True)
         elif k == "v":
             self.webcam_pov()
         elif k == "f":
@@ -272,9 +280,17 @@ class Viewer:
             from vision import VisionPipeline, draw
 
             config = json.loads((vision_root / "config_sim.json").read_text())
+            if self.sim.shot is not None:
+                config["ball"].update(config["shooting"]["ball"])
+                config["prediction"].update(config["shooting"]["prediction"])
+                config["prediction"]["horizon_s"] = self.sim.shot.flight_s or 0
             self.vision_pipeline = VisionPipeline(config)
             self._draw_vision = draw
         else:
+            if self.auto_shooting:
+                self.auto_shooting = False
+                self.sim.set_shooting(False)
+                self._update_arc()
             self.vision_pipeline = None
         self.vision_state = None
         self.vision_masks = None
@@ -282,11 +298,48 @@ class Viewer:
         self.vision_camera_model = None
         self.last_capture_t = -1e9
 
+    def set_auto_shooting(self, enabled):
+        self.auto_shooting = enabled
+        self.sim.set_shooting(enabled)
+        if enabled:
+            self.preview_on = True
+        self.set_vision_tracking(True)
+        self._update_arc()
+        self.shot_status = "Waiting for the first frame"
+
+    def start_practice(self):
+        self.auto_shooting = False
+        self.sim.set_shooting(True)
+        self.sim.motion_cfg.update(mode="manual", initial_position_m=0.0)
+        self.sim.set_manual_position(0.0)
+        # The removable side panels are absent in the measurement videos.
+        for lane in ("red", "blue"):
+            for side in ("left", "right"):
+                self.sim.renderer.set_visible(f"side_net_{lane}_{side}", False)
+        self.time_scale = 0.35
+        self.preview_on = self.show_frustum = self.frustum_obj.visible = False
+        self.set_preset("7 Red flight")
+        self._update_arc()
+
+    def _update_arc(self):
+        # Inspection overlay only. Keep the webcam and its vision pipeline clean.
+        if self.arc is not None:
+            self.overlay.remove(self.arc)
+            self.arc = None
+        shot = self.sim.shot
+        if shot is not None and self.show_arc:
+            times = np.linspace(0, shot.flight_s or shot.floor_s, 96)
+            points = np.array([shot.trajectory(t) for t in times], np.float32)
+            self.arc = gfx.Line(gfx.Geometry(positions=points),
+                                gfx.LineSegmentMaterial(thickness=2.5, color="#0DADAD", depth_test=False))
+            self.overlay.add(self.arc)
+
     def _track_vision(self, img):
         config = self.vision_pipeline.cfg["camera"]
         if img.shape[:2] != (config["height"], config["width"]):
             self.vision_state = None
             self.vision_masks = None
+            self.shot_status = "Use the calibrated 1280x720 webcam"
             return
         timestamp = self.webcam.timestamp
         if self.vision_timestamp is not None and (
@@ -294,6 +347,11 @@ class Viewer:
         ):
             self.vision_pipeline.reset()
         self.vision_state, self.vision_masks = self.vision_pipeline.process(img, timestamp)
+        shot = self.sim.shot
+        if self.auto_shooting and shot is not None and self.playing and shot.phase(timestamp) == "loaded":
+            ready, self.shot_status = shot.release_window(self.vision_state, self.webcam.model)
+            if ready and shot.release(timestamp):
+                self.vision_pipeline.on_launch(timestamp)
         if self.show_vision_masks:
             self._upload_vision_masks()
         self.vision_timestamp = timestamp
@@ -475,6 +533,17 @@ class Viewer:
         if imgui.button("Motor on" if not s.motor_on else "Motor off"):
             s.motor_on = not s.motor_on
         _, self.time_scale = imgui.slider_float("time scale", self.time_scale, 0.0, 3.0, "%.2fx")
+        changed, enabled = imgui.checkbox("Auto shoot (red lane)", self.auto_shooting)
+        if changed:
+            self.set_auto_shooting(enabled)
+        if not self.auto_shooting:
+            imgui.same_line()
+            changed, enabled = imgui.checkbox("Manual shots", s.shot is not None)
+            if changed:
+                s.set_shooting(enabled)
+                self._update_arc()
+        if s.shot is not None:
+            self._gui_shot(s.shot)
         mc = s.motion_cfg
         mode = mc.get("mode", "cam_strokes") if s.motion.mode != "manual" else "manual"
         ch, idx = imgui.combo("motion mode", MOTION_MODES.index(mode) if mode in MOTION_MODES else 0, MOTION_MODES)
@@ -504,6 +573,62 @@ class Viewer:
             s.set_manual_position(v / 1000)
         st = s.hoop_state("red")
         imgui.text(f"red: s={st['offset_m']*1000:+6.1f} mm  v={st['speed_mps']*1000:+6.0f} mm/s  a={st['accel_mps2']:+5.2f} m/s2")
+
+    def _gui_shot(self, shot):
+        s = self.sim
+        phase = shot.phase(s.t)
+        if not self.auto_shooting and phase == "loaded":
+            balls = s.product_cfg["balls"]
+            if balls.get("mass_g") is not None:
+                _, self.hold_ball_force = imgui.checkbox("Keep force fixed when changing mass", self.hold_ball_force)
+                changed, mass = imgui.input_float("Ball mass (g)", float(balls["mass_g"]), 0.1, 1.0, "%.2f")
+                if changed and np.isfinite(mass) and mass > 0:
+                    scale = shot.energy_scale
+                    if self.hold_ball_force:
+                        try:
+                            scale = shot.energy_from_force(shot.ball_load()["mean_force_N"], mass)
+                        except ValueError:
+                            scale = 0
+                    if 0.35 <= scale <= 1.25:
+                        balls["mass_g"] = mass
+                        shot.configure(shot.yaw_deg, scale)
+                        self._update_arc()
+                        self.status = ""
+                    else:
+                        self.status = "Fixed force would exceed the energy slider range"
+            yaw_changed, yaw = imgui.slider_float("Yaw", float(shot.yaw_deg), -30, 30, "%.1f deg")
+            energy_changed, energy = imgui.slider_float("Release energy", float(shot.energy_scale), 0.35, 1.25, "%.3fx")
+            if imgui.button("Reference shot"):
+                yaw_changed, yaw, energy = True, 0.0, 1.0
+            if yaw_changed or energy_changed:
+                shot.configure(yaw, energy)
+                s.apply()
+                self._update_arc()
+            imgui.same_line()
+            if imgui.button("Press and launch (L)"):
+                shot.release(s.t, wind_up=True)
+        changed, self.show_arc = imgui.checkbox("Free flight path", self.show_arc)
+        if changed:
+            self._update_arc()
+        imgui.same_line()
+        if imgui.button("Side view (7)"):
+            self.set_preset("7 Red flight")
+        if self.auto_shooting and phase == "loaded":
+            phase = self.shot_status if self.preview_on else "Enable live preview"
+        imgui.text(phase.capitalize() if self.playing else "Paused")
+        depth, planar = shot.swivel_distances(s.hoop_offset("red"))
+        imgui.text(f"Swivel to rim   {depth*1000:.0f} mm along lane")
+        imgui.text(f"Horizontal distance now   {planar*1000:.1f} mm")
+        timing = f"{shot.flight_s*1000:.0f} ms to rim" if shot.flight_s else "Below rim"
+        imgui.text(f"{shot.speed:.2f} m/s   {timing}   {shot.apex[2]*1000:.0f} mm peak")
+        load = shot.ball_load()
+        unit = "N per gram" if load["per_gram"] else "N"
+        imgui.text(f"Mean force on ball ~{load['mean_force_N']:.3f} {unit}")
+        if not load["per_gram"]:
+            imgui.text(f"Assumed {load['mass_g']:g} g   |   Kinetic energy {1000*load['kinetic_J']:.2f} mJ")
+        imgui.text_disabled(f"Assumes {load['stroke_mm']:.1f} mm stroke. Flex is uncalibrated.")
+        last = shot.contact or shot.last_result or "-"
+        imgui.text(f"Shots {shot.attempts}   Makes {shot.makes}   Last result {last}")
 
     def _gui_view(self):
         if not imgui.collapsing_header("Inspection camera (viewer)"):
@@ -787,17 +912,24 @@ def main(argv=None):
     ap.add_argument("--stream", action="store_true", help="publish webcam frames to shared memory 'autohoops_cam'")
     ap.add_argument("--vision", action="store_true", help="track the red rim and orange ball in the webcam preview")
     ap.add_argument("--masks", action="store_true", help="start vision tracking and show both detector masks")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--auto-shoot", action="store_true", help="use webcam tracking to time shots from the simulated red cup")
+    mode.add_argument("--practice", action="store_true", help="inspect a centered red-lane shot in slow motion, L to launch")
     ap.add_argument("--screenshot", default=None, help="render offscreen and save a screenshot of the full UI, then exit")
-    ap.add_argument("--preset", default=None, help="initial inspection view preset number (1-6)")
+    ap.add_argument("--preset", default=None, help="initial inspection view preset number (1-7)")
     ap.add_argument("--overlay", action="store_true", help="start with the GT overlay enabled")
     ap.add_argument("--run-seconds", type=float, default=0, help="close the window after N seconds (smoke tests)")
     a = ap.parse_args(argv)
     w, h = map(int, a.size.lower().split("x"))
     v = Viewer((w, h), offscreen=a.screenshot is not None, quality=a.quality, camera_config=a.camera, stream=a.stream)
+    if a.practice:
+        v.start_practice()
     if a.preset:
         v.set_preset([p for p in PRESETS if p.startswith(a.preset)][0])
     v.preview_overlay = a.overlay
-    if a.vision or a.masks:
+    if a.auto_shoot:
+        v.set_auto_shooting(True)
+    elif a.vision or a.masks:
         v.set_vision_tracking(True)
     v.show_vision_masks = a.masks
     if a.screenshot:

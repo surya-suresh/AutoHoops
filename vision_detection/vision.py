@@ -19,6 +19,11 @@ class VisionPipeline:
         self.model = HoopModel(self.cfg['prediction'])
         self.shot = ShotEstimator(self.cfg['shot'])
 
+    def on_launch(self, t):
+        """Start a crossing window and reacquire the ball after the velocity jump."""
+        self.ball = Tracker(self.cfg['ball'])
+        self.shot.arm(t)
+
     def process(self,frame,t):
         hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
         hd,hm=detect(hsv,self.cfg['hoop'],self.hoop.expected(t))

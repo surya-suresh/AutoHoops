@@ -1,0 +1,38 @@
+Measure in mm,Rev 3.3 without risers,Before calibration (main),Calibrated sim without risers (mm),Your measurement (mm),How to check
+Yaw axis to rim center,223.1,225.6,230,,Horizontal. Start at the center of the rotating disk. Center the hoop along the lane.
+Loaded ball center to rim center,248.9,259.6,255.8,,Horizontal with lever at rest and yaw zero. Mark both centers on the table with a square.
+Hinge pin to rim center,186.2,206.9,193.1,,Horizontal from pin center to rim center.
+Rounded player end to rim center,277.6,277.6,284.5,,Horizontal from outer end of the plastic base. Exclude the lever and printed mount.
+Yaw axis to nearest outside rim edge,190.1,192.6,200.5,,Horizontal. Measure to the outer edge nearest the player.
+Yaw axis to backboard face,260.1,262.6,269.1,,Along the lane to the flat backboard face. Derived from 230 + 39.1 mm.
+Backboard face to rim center,37,37,39.1,,Along the lane. Includes an inferred 9.6 mm clearance behind the outer rim.
+Rim top above support surface,153,153,170,,Measure vertically from the support plane of the original plastic feet. Common 45 mm risers would raise this to 215 mm above the table.
+Hinge pin above support surface,38.3,67,40.4,,Vertical to center of pin.
+Loaded ball center above support surface,40.4,90.6,64.7,,Measure the ball top above the original support plane and subtract half its diameter. Rev 3.3 actually renders 40.4 but its config implies 61.3.
+Rim top above loaded ball center,112.6,62.4,105.3,,Vertical difference. Rev 3.3 config implies 91.7. This difference is unaffected by common risers.
+Rim inside diameter,57.6,57.6,49,,Clear opening. Measure across two axes.
+Rim outside diameter,66,66,59,,Measure across two axes.
+Ball diameter,25,25,25,,Measure several balls without compressing them.
+Hoop long stroke,60,60,60,,Total lateral travel between motor-driven extremes. The modeled mechanical envelope is 88 mm.
+Hinge pin to loaded ball center,62.7,52.7,62.7,,Horizontal at rest. Center of pin to center of ball.
+Hinge pin to tab end,92.8,,92.8,,Horizontal at rest. Mark one consistent contact point for the next checks.
+Finger tab drop before additional flex (assumed),12.4,,12.4,,At the tab. Rev 3.3 uses a photo estimate with about 3.5 mm uncertainty. This is not the measured stop.
+Tab height at rest,,,64.7,,Estimated top surface of the tab. Use the same mark throughout the press.
+Tab height at first stop,,,,,Use a single mark on the tab and the same fixed support plane. Extra flex equals first-stop height minus pressed height.
+Tab height with light extra flex,,,,,Use a single mark on the tab and the same fixed support plane. Extra flex equals first-stop height minus pressed height.
+Tab height with medium extra flex,,,,,Use a single mark on the tab and the same fixed support plane. Extra flex equals first-stop height minus pressed height.
+Tab height with high extra flex,,,,,Use a single mark on the tab and the same fixed support plane. Extra flex equals first-stop height minus pressed height.
+Ball center height at first stop,,,,,Use a side view with a scale at cup depth. Record separately from finger travel.
+Ball center height at separation,,,64.7,,Assumes separation at the resting cup position. Verify with high-speed video.
+Horizontal distance from ball center at separation to rim center,,,255.8,,Assumes separation at the resting cup position and zero yaw. Check in the same frame as the height.
+Swivel axis to rim center at 27.5 mm sideways offset,,,231.6,,Horizontal straight line at the offset inferred from the overhead video.
+Top of the white arch above support surface,,,230,,Highest point at the center of the curved top. Side-view estimate.
+Black tower height,,,227.5,,"From original support surface to top of black housing, excluding buttons."
+Tower width,,,184,,Side to side across the upper housing.
+Tower depth,,,26,,Across the narrow upper housing. Exclude the sloped foot and both boards.
+Backboard width,,,84,,Outside width of one white board.
+Backboard height,,,97,,Bottom edge of the board to crown of arch.
+Backboard bottom above support surface,,,133,,From original support surface to lower edge of the board.
+Net height,,,39,,Rim top to lower edge of molded net.
+Full game length,,,711.2,,Nominal listed size. Verify between outer ends of the base.
+Full game width,,,190.5,,Nominal listed size. Verify across the widest part of the base.

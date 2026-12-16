@@ -1,8 +1,12 @@
 {
   "camera": {"width": 1280, "height": 720, "fps": 30},
-  "hoop": {"hsv_low": [170, 110, 60], "hsv_high": [10, 255, 255], "min_area": 35, "max_area": 15000, "min_circularity": 0.10, "roi": [525, 340, 230, 26], "offset_px": [-0.25, -3.52], "gate_px": 100, "max_gap_s": 0.25, "alpha": 0.85, "beta": 0.15},
+  "hoop": {"hsv_low": [170, 110, 60], "hsv_high": [10, 255, 255], "min_area": 35, "max_area": 15000, "min_circularity": 0.10, "roi": [525, 321, 230, 26], "offset_px": [-0.25, -3.52], "gate_px": 100, "max_gap_s": 0.25, "alpha": 0.85, "beta": 0.15},
   "ball": {"hsv_low": [9, 140, 100], "hsv_high": [15, 255, 255], "min_area": 280, "max_area": 1800, "min_circularity": 0.63, "roi": [470, 220, 320, 435], "offset_px": [0, 0], "gate_px": 75, "max_gap_s": 0.15, "alpha": 0.85, "beta": 0.20},
   "prediction": {"period_min_s": 0.7, "period_max_s": 6.0, "history_s": 15.0, "fit_interval_s": 0.2, "max_rmse_px": 8.0, "max_horizon_s": 1.0, "horizon_s": 0.35},
+  "shooting": {
+    "ball": {"roi": [604, 90, 72, 565], "min_circularity": 0.48, "max_area": 4000, "gate_px": 250},
+    "prediction": {"velocity_fit_s": 0.24}
+  },
   "shot": {"max_duration_s": 2.0, "max_pair_gap_s": 0.12, "min_relative_down_speed_px_s": 30.0},
   "serial": {"baud": 115200, "rate_hz": 10}
 }
