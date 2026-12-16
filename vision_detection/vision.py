@@ -2,11 +2,18 @@
 import argparse, json, math, sys, time
 from pathlib import Path
 import cv2
+import numpy as np
 from detection import detect
+from launcher import LauncherTracker
 from tracking import Tracker, HoopModel
 from shot import ShotEstimator
 
 SIM_SOURCE_PREFIX = 'sim:'
+
+
+def rig_config():
+    return json.loads(Path(__file__).with_name('config_rig.json').read_text())
+
 
 class VisionPipeline:
     def __init__(self,cfg):
@@ -18,8 +25,12 @@ class VisionPipeline:
         self.ball = Tracker(self.cfg['ball'])
         self.model = HoopModel(self.cfg['prediction'])
         self.shot = ShotEstimator(self.cfg['shot'])
+        self.launcher = LauncherTracker(self.cfg) if 'launcher' in self.cfg else None
 
     def process(self,frame,t):
+        camera = self.cfg['camera']
+        if self.launcher and frame.shape[:2] != (camera['height'], camera['width']):
+            raise ValueError('Frame resolution does not match the rig calibration')
         hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
         hd,hm=detect(hsv,self.cfg['hoop'],self.hoop.expected(t))
         bd,bm=detect(hsv,self.cfg['ball'],self.ball.expected(t))
@@ -27,10 +38,43 @@ class VisionPipeline:
         self.model.update(t,None if hd is None else h['measurement'])
         pred=self.model.predict(t,self.cfg['prediction']['horizon_s'],h)
         event=self.shot.update(t,h,b)
-        return {'type':'vision_state','schema':1,'t_s':t,'hoop':h,'ball':b,
-                'prediction':pred,'shot':event},(hm,bm)
+        state = {'type':'vision_state','schema':1,'t_s':t,'hoop':h,'ball':b,
+                 'prediction':pred,'shot':event}
+        if self.launcher:
+            state['schema'] = 2
+            state['launcher'] = self.launcher.update(frame, hsv, t)
+        return state, (hm, bm)
+
+
+def launcher_label(s):
+    yaw = s['status'] if s['yaw_deg'] is None else f"yaw {s['yaw_deg']:+.1f} deg"
+    cup = {None: 'unknown', True: 'loaded', False: 'empty'}[s['ball_in_cup']]
+    return f"ID {s['marker_id']}  {yaw}   cup {cup}   lever {s['lever']}"
 
 def draw(frame,state,*,show_diagnostics=True):
+    if 'launcher' in state:
+        s = state['launcher']
+        if s['corners_px'] is not None:
+            points = np.rint(s['corners_px']).astype(np.int32)
+            cv2.polylines(frame, [points], True, (255, 230, 0), 2, cv2.LINE_AA)
+            cv2.circle(frame, tuple(points[0]), 4, (255, 230, 0), -1)
+        if s['cup_px'] is not None:
+            cv2.drawMarker(frame, tuple(np.rint(s['cup_px']).astype(np.int32)),
+                           (255, 230, 0), cv2.MARKER_CROSS, 15, 2)
+        if show_diagnostics:
+            hoop = state['hoop']
+            label = 'rim missing'
+            if hoop:
+                label = f"rim ({hoop['x_px']:.0f}, {hoop['y_px']:.0f}) px"
+                if hoop['velocity_ready']:
+                    label += f"   velocity ({hoop['vx_px_s']:+.0f}, {hoop['vy_px_s']:+.0f}) px/s"
+                if not hoop['observed']:
+                    label += '   (coast)'
+            for color, width in [((0, 0, 0), 4), ((255, 230, 0), 1)]:
+                cv2.putText(frame, label, (10, frame.shape[0]-48),
+                            cv2.FONT_HERSHEY_SIMPLEX, .65, color, width, cv2.LINE_AA)
+                cv2.putText(frame, launcher_label(s), (10, frame.shape[0]-18),
+                            cv2.FONT_HERSHEY_SIMPLEX, .65, color, width, cv2.LINE_AA)
     for key,color in [('hoop',(0,255,0)),('ball',(0,165,255))]:
         s=state[key]
         if s is None: continue
@@ -74,6 +118,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--source',default='0',help='Camera index, video path, or sim:<stream name>')
     ap.add_argument('--config',help='Override the default camera or simulator detection config')
+    ap.add_argument('--rig', action='store_true', help='Rev3.3 red rim and ArUco launcher profile')
     ap.add_argument('--log',default='vision_log.jsonl'); ap.add_argument('--headless',action='store_true')
     ap.add_argument('--masks',action='store_true'); ap.add_argument('--annotated',help='Optional output MP4 (nominal FPS)')
     ap.add_argument('--serial',help='Optional port for hoop-only telemetry; requires matching Pico parser')
@@ -83,7 +128,10 @@ def main():
     if args.serial and not args.source.isdecimal():
         ap.error('--serial requires a physical camera index')
     default_config = Path(__file__).with_name('config_sim.json' if simulated else 'config.json')
-    cfg = json.loads(Path(args.config or default_config).read_text())
+    if args.rig and not args.config:
+        cfg = rig_config()
+    else:
+        cfg = json.loads(Path(args.config or default_config).read_text())
     pipeline = VisionPipeline(cfg)
     cap,live=open_source(args.source,cfg); ser=writer=None
     fps=cfg['camera']['fps'] if simulated else cap.get(cv2.CAP_PROP_FPS)

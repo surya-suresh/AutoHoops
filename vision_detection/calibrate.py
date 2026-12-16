@@ -1,8 +1,37 @@
-"""Select tight, saturated color samples from camera/video; saves a new JSON config."""
+"""Calibrate a camera or tune detection on a recorded video. S saves the config."""
 import argparse,json
 from pathlib import Path
 import cv2,numpy as np
-from vision import open_source
+from detection import detect
+from launcher import RigPose, marker_corners
+from vision import open_source, rig_config
+
+
+def calibrate_lens(cfg, board, views):
+    """Fit intrinsics from a flat checkerboard. Only the square aspect matters."""
+    if len(views) < 10:
+        raise ValueError('Collect at least 10 varied checkerboard views first')
+    points = np.zeros((board[0] * board[1], 3), np.float32)
+    points[:, :2] = np.mgrid[:board[0], :board[1]].T.reshape(-1, 2)
+    camera = cfg['camera']
+    resolution = (camera['width'], camera['height'])
+    rms, K, dist, _, _ = cv2.calibrateCamera([points] * len(views), views, resolution, None, None)
+    if not np.isfinite(rms) or rms > 1.0:
+        raise ValueError(f'Lens fit RMS {rms:.2f} px. Retry with sharper views at different tilts.')
+    camera.update(matrix=K.tolist(), distortion=dist.ravel().tolist())
+    cfg['launcher']['zero_corners_px'] = None
+    return rms
+
+
+def set_zero(cfg, frame):
+    if 'matrix' not in cfg['camera']:
+        raise ValueError('Calibrate the lens before setting zero')
+    q = marker_corners(frame, cfg['launcher'])
+    if q is None:
+        raise ValueError('Show one complete, in-focus launcher marker')
+    marker = dict(cfg['launcher'], zero_corners_px=q.tolist())
+    RigPose(dict(cfg, launcher=marker))  # validate before replacing the previous zero
+    cfg['launcher'] = marker
 
 def sample_hsv(patch):
     hsv=cv2.cvtColor(patch,cv2.COLOR_BGR2HSV).reshape(-1,3).astype(float)
@@ -18,19 +47,70 @@ def sample_hsv(patch):
     return low,high
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--source',default='0'); p.add_argument('--config',default=str(Path(__file__).with_name('config.json'))); p.add_argument('--output',default='config_local.json'); a=p.parse_args()
-    cfg=json.loads(Path(a.config).read_text()); cap,live=open_source(a.source,cfg)
-    print('H: select hoop marker color | B: select ball color | R: hoop search ROI | T: ball search ROI | O: set marker-to-rim offset | S: save | Q: quit')
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--source', default='0')
+    p.add_argument('--config', help='Start from a saved config')
+    p.add_argument('--rig', action='store_true', help='Start from rev3.3 defaults')
+    p.add_argument('--board', nargs=2, type=int, default=(9, 6), metavar=('COLS', 'ROWS'),
+                   help='Inner checkerboard corners for lens calibration')
+    p.add_argument('--output', default='config_local.json')
+    a = p.parse_args()
+    cfg = rig_config() if a.rig else json.loads(Path(__file__).with_name('config.json').read_text())
+    if a.config:
+        cfg = json.loads(Path(a.config).read_text())
+    rig = 'launcher' in cfg
+    views = []
+    cap, live = open_source(a.source, cfg)
+    print('H selects hoop color | B ball color | R hoop region | T ball region | O rim offset | S save | Q quit')
+    if rig:
+        print('C captures a checkerboard view | I fits intrinsics | Z records the centred launcher')
     try:
         while True:
             ok,frame=cap.read()
             if not ok: break
-            cv2.imshow('Calibration',frame); key=cv2.waitKey(1 if live else 30)&255
+            preview = frame
+            if rig:
+                if frame.shape[:2] != (cfg['camera']['height'], cfg['camera']['width']):
+                    raise ValueError('Set camera width and height to the actual capture resolution')
+                preview = frame.copy()
+                q = marker_corners(frame, cfg['launcher'])
+                if q is not None:
+                    cv2.polylines(preview, [q.round().astype(np.int32)], True, (255, 230, 0), 2)
+                rim, _ = detect(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), cfg['hoop'])
+                if rim:
+                    cv2.drawMarker(preview, (round(rim.x), round(rim.y)), (0, 255, 0))
+            cv2.imshow('Calibration',preview); key=cv2.waitKey(1 if live else 30)&255
             if key in (ord('q'),27): break
+            if rig and key in map(ord, 'ciz'):
+                try:
+                    if key == ord('c'):
+                        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                        found, corners = cv2.findChessboardCornersSB(gray, tuple(a.board))
+                        if not found:
+                            print('Checkerboard not found')
+                            continue
+                        views.append(corners)
+                        print(f'Captured view {len(views)}')
+                    elif key == ord('i'):
+                        print(f'Lens fit RMS {calibrate_lens(cfg, a.board, views):.3f} px. Set zero again.')
+                    else:
+                        set_zero(cfg, frame)
+                        print('Recorded zero. S saves this calibration.')
+                except (ValueError, cv2.error) as exc:
+                    print(exc)
+                continue
             if key==ord('s'):
                 Path(a.output).write_text(json.dumps(cfg,indent=2)+'\n'); print('Saved',a.output); break
             if key in map(ord,'hbrto'):
                 if key==ord('o'):
+                    if rig:
+                        if rim:
+                            print('Box the rim opening, centred on its physical centre')
+                            x, y, w, h = cv2.selectROI('Calibration', frame, False, False)
+                            if w and h:
+                                ox, oy = cfg['hoop']['offset_px']
+                                cfg['hoop']['offset_px'] = [ox + x + w/2 - rim.x, oy + y + h/2 - rim.y]
+                        continue
                     print('Select tight marker box, then tight rim-center reference box in same frame')
                     rects=[cv2.selectROI('Calibration',frame,False,False) for _ in range(2)]
                     if all(r[2] and r[3] for r in rects):

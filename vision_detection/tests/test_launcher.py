@@ -1,0 +1,133 @@
+"""Image and geometry tests that run without a webcam or GPU."""
+import json
+import unittest
+
+import cv2
+import numpy as np
+
+from calibrate import calibrate_lens, set_zero
+from launcher import BALL, BALL_R, CUP, LIP, LauncherTracker, RigPose, read_lever
+from vision import VisionPipeline, draw, rig_config
+
+
+def calibrated_fixture():
+    """Known fixed 720p view, independent of the user's camera calibration."""
+    cfg = rig_config()
+    cfg['camera'].update(matrix=[[906.78793348, 0, 639.5], [0, 906.78793348, 359.5], [0, 0, 1]],
+                         distortion=[0.04, -0.09, 0, 0, 0])
+    cfg['launcher']['zero_corners_px'] = [[792.985, 471.403], [844.873, 437.408],
+                                          [882.074, 500.479], [830.954, 536.866]]
+    return cfg
+
+
+def marker_frame(marker_id=7, duplicate=False):
+    frame = np.full((720, 1280, 3), 230, np.uint8)
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    tag = cv2.aruco.generateImageMarker(dictionary, marker_id, 120)
+    frame[340:460, 500:620] = tag[:, :, None]
+    if duplicate:
+        frame[340:460, 720:840] = tag[:, :, None]
+    return frame
+
+
+class RigTests(unittest.TestCase):
+    def test_red_launcher_is_larger_than_rim(self):
+        cfg = rig_config()
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        cv2.circle(frame, (720, 550), 90, (0, 0, 240), -1)
+        pipeline = VisionPipeline(cfg)
+        self.assertIsNone(pipeline.process(frame, 0)[0]['hoop'])
+        for i in range(1, 12):
+            image = frame.copy()
+            x = 400 + 4 * i
+            cv2.rectangle(image, (x-70, 60), (x+70, 220), (240, 240, 240), -1)
+            cv2.rectangle(image, (x-40, 200), (x+40, 276), (0, 0, 240), -1)
+            # Alternate shallow and steep views. The middle of the red band
+            # sits about four pixels below the top plane of the rim.
+            cv2.ellipse(image, (x, 204), (48, 27 if i % 2 else 10), 0, 0, 360, (0, 0, 240), 6)
+            state, _ = pipeline.process(image, i / 30)
+            self.assertAlmostEqual(state['hoop']['x_px'], x, delta=1.5)
+            self.assertAlmostEqual(state['hoop']['y_px'], 200, delta=2)
+            self.assertEqual(state['launcher']['status'], 'missing')
+        self.assertAlmostEqual(state['hoop']['vx_px_s'], 120, delta=3)
+        self.assertEqual(draw(image.copy(), state).shape, image.shape)
+
+    def test_cup_occupancy_and_lever_from_pixels(self):
+        cfg = calibrated_fixture()
+        pose = RigPose(cfg)
+        frame = np.zeros((720, 1280, 3), np.uint8)
+
+        def measure():
+            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+            return read_lever(frame, hsv, pose, 0, cfg['ball'])
+
+        # An orange object outside the cup is insufficient evidence.
+        cv2.circle(frame, (300, 400), 22, (30, 125, 245), -1)
+        self.assertEqual(measure(), (None, None, None))
+        for angle in (0, 3, 7):
+            frame.fill(0)
+            lip = pose.project(LIP[angle], 0)
+            cup = pose.project(CUP, 0)[angle]
+            outline = np.vstack([lip, cup + [0, -60], cup + [-45, -15]])
+            cv2.fillConvexPoly(frame, cv2.convexHull(np.rint(outline).astype(np.int32)),
+                               (0, 0, 245))
+            self.assertEqual(measure()[:2], (False, angle))
+            centre = np.rint(pose.project(BALL, 0)[angle]).astype(int)
+            depth = pose.R[2] @ BALL[angle] + pose.pivot[2]
+            radius = round(pose.K[0, 0] * BALL_R / depth)
+            cv2.circle(frame, tuple(centre), radius, (30, 125, 245), -1)
+            loaded, estimate, location = measure()
+            self.assertEqual((loaded, estimate), (True, angle))
+            np.testing.assert_allclose(location, cup)
+
+    def test_uncalibrated_missing_and_rejected(self):
+        for image, status in [(marker_frame(), 'uncalibrated'), (marker_frame(3), 'missing'),
+                              (marker_frame(duplicate=True), 'missing')]:
+            state, _ = VisionPipeline(rig_config()).process(image, 0)
+            json.dumps(state, allow_nan=False)
+            launcher = state['launcher']
+            self.assertEqual(launcher['status'], status)
+            self.assertIsNone(launcher['yaw_deg'])
+            self.assertIsNone(launcher['ball_in_cup'])
+            self.assertEqual(launcher['lever'], 'unknown')
+        pipeline = VisionPipeline(calibrated_fixture())
+        self.assertEqual(pipeline.process(marker_frame(), 0)[0]['launcher']['status'], 'rejected')
+        with self.assertRaisesRegex(ValueError, 'resolution'):
+            pipeline.process(marker_frame()[:480], 0.1)
+
+    def test_yaw_against_independent_rendered_corners(self):
+        pose = RigPose(calibrated_fixture())
+        # Corners measured from the noisy 720p simulated camera at each limit.
+        for yaw, corners in [
+            (-30, [[739.59, 491.42], [813.39, 484.02], [824.58, 561.28], [749.42, 569.62]]),
+            (30, [[821.66, 434.58], [838.99, 387.35], [887.35, 429.10], [872.30, 477.70]])
+        ]:
+            estimate, rms = pose.fit(np.asarray(corners))
+            self.assertAlmostEqual(estimate, yaw, delta=0.6)
+            self.assertLess(rms, 1.0)
+        np.testing.assert_allclose(pose.pivot, [.037835, .132417, .571712], atol=.008)
+
+    def test_one_release_and_no_inferred_transition_across_loss(self):
+        track = LauncherTracker(rig_config())
+        states = [track.phase(a, i/30) for i, a in enumerate([0, 3, 6, 2, 1, 0, 5, None, 0])]
+        self.assertEqual(states, ['rest', 'press', 'press', 'press', 'release', 'rest',
+                                  'press', 'unknown', 'rest'])
+        self.assertEqual(track.phase(6, .4), 'press')
+        self.assertEqual(track.phase(0, .7), 'rest')
+
+    def test_lens_and_zero_calibration(self):
+        cfg = rig_config()
+        with self.assertRaises(ValueError):
+            set_zero(cfg, marker_frame())
+        K = np.array([[900., 0, 640], [0, 900., 360], [0, 0, 1]])
+        grid = np.zeros((54, 3), np.float32)
+        grid[:, :2] = np.mgrid[:9, :6].T.reshape(-1, 2)
+        views = [cv2.projectPoints(grid, np.array([i*.04, .2-i*.05, .07*i]),
+                                   np.array([-3., -3., 12.+i/2]), K, None)[0] for i in range(12)]
+        self.assertLess(calibrate_lens(cfg, (9, 6), views), .01)
+        np.testing.assert_allclose(cfg['camera']['matrix'], K, atol=.1)
+        set_zero(cfg, marker_frame())
+        state, _ = VisionPipeline(cfg).process(marker_frame(), 0)
+        self.assertAlmostEqual(state['launcher']['yaw_deg'], 0, delta=.05)
+        self.assertIsNone(state['launcher']['ball_in_cup'])
+        self.assertEqual(state['launcher']['lever'], 'unknown')

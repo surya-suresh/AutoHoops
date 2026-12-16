@@ -1,5 +1,9 @@
 # AutoHoops vision starter
 
+**Using the physical rev3.3 rig?** Start with the [webcam and ArUco setup guide](RIG.md)
+for the red rim, launcher pose, cup occupancy and lever phases. The commands
+below use the original profiles unless you supply `--rig` or a saved rig config.
+
 Standalone Python/OpenCV perception for EECS 149/249A AutoHoops. Runs on a laptop; the Pico remains responsible for servo PWM, IR timestamps, and the READY/COCK/TRACK/FIRE/SCORE/RELOAD/FAULT state machine. No code in this folder fires a launcher. Surya can replace the optional hoop prediction model without changing the detector.
 
 ## 1. Install and run
