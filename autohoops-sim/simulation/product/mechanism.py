@@ -101,19 +101,46 @@ def add_marker(M, mech, side):
     mk = mech.get("marker")
     if not mk:
         return
+    _paper(M, mk, f"mech_marker_{side}", adjuster_node("yaw", mk["adjuster"], side),
+           marker_frame(mk), "aruco_marker")
+    refs = M.params["mechanism"].get("reference_markers")
+    if not refs or side != "red":
+        return
+    court, board = refs["court"], refs["backboard"]
+    if len({mk["id"], court["id"], board["id"]}) != 3:
+        raise ValueError("Court, backboard and launcher need distinct ArUco IDs")
+
+    # Same axes as the printed squares: right, up the page, out of the paper.
+    # Fit the paper to the inclined court rather than placing it on a level plane.
+    p = M.params
+    c = p["base"]["court"]
+    x0 = p["tower"]["depth"] / 2
+    x1 = p["overall"]["length"] / 2 - p["launcher"]["center_from_end"] - c["end_from_launcher"]
+    slope = (c["z_at_tower"] - c["z_at_end"]) / (x1 - x0)
+    z = c["z_at_end"] + slope * (x1 - court["x"])
+    frame = T(court["x"], court["y"], z + .0001) @ G.Ry(np.arctan(slope)) @ Rz(np.pi / 2)
+    _paper(M, dict(mk, id=court["id"]), "court_marker_red", "court_red", frame, "aruco_court")
+
+    # The backboard overlay sits just in front of the LED and travels with the rim.
+    face = T(p["hoop"]["board_thickness"] + .0008, board["y"], board["z"])
+    face[:3, :3] = [[0, 0, 1], [1, 0, 0], [0, 1, 0]]
+    _paper(M, dict(mk, id=board["id"]), "board_marker_red", "hoop_red", face, "aruco_board")
+
+
+def _paper(M, mk, name, parent, frame, semantic):
+    M.markers[name] = {key: mk[key] for key in ("dictionary", "id", "size_m", "quiet_m")}
     M.params["materials"].setdefault("aruco_white", {"color": "#F2F2EE", "roughness": 0.95, "metalness": 0.0})
     M.params["materials"].setdefault("aruco_black", {"color": "#141414", "roughness": 0.95, "metalness": 0.0})
-    name = f"mech_marker_{side}"
-    M.add(name, adjuster_node("yaw", mk["adjuster"], side), marker_frame(mk), None, semantic="mechanism")
+    M.add(name, parent, frame, None, semantic="mechanism")
     s, q = mk["size_m"], mk["quiet_m"]
     quiet = G.merge([G.planar_quad(s + 2 * q, q).transformed(T(0, sy * (s + q) / 2, 4e-5)) for sy in (-1, 1)]
                     + [G.planar_quad(q, s).transformed(T(sx * (s + q) / 2, 0, 4e-5)) for sx in (-1, 1)])
     M.add(f"{name}_quiet", name, np.eye(4), quiet, "aruco_white", semantic="aruco_quiet")
-    M.add(f"{name}_white", name, np.eye(4), G.planar_quad(s, s).transformed(T(0, 0, 4e-5)), "aruco_white", semantic="aruco_marker")
+    M.add(f"{name}_white", name, np.eye(4), G.planar_quad(s, s).transformed(T(0, 0, 4e-5)), "aruco_white", semantic=semantic)
     bits = marker_bits(mk["dictionary"], mk["id"]); n = len(bits); c = s / n
     cells = [G.planar_quad(c, c).transformed(T(-s / 2 + (j + .5) * c, s / 2 - (i + .5) * c, 1.2e-4))
              for i in range(n) for j in range(n) if bits[i, j]]
-    M.add(f"{name}_black", name, np.eye(4), G.merge(cells), "aruco_black", semantic="aruco_marker")
+    M.add(f"{name}_black", name, np.eye(4), G.merge(cells), "aruco_black", semantic=semantic)
 
 
 def add_risers(M, mech, P):

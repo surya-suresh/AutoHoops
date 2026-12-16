@@ -1,9 +1,9 @@
 # Rev3.3 webcam tracking
 
-The red base and the lever move independently. A fixed webcam reads the tag
-on the rotating deck, then looks at the projected cup to measure lever travel.
-The red rim is tracked separately against the white backboard. The detector
-uses OpenCV and the rig dimensions. It needs no training set or controller.
+Three unique ArUco tags locate the fixed court, rotating launcher and
+sliding backboard in a calibrated webcam view. The lever moves independently
+of the launcher tag. OpenCV measures its edge or the ball in its cup and
+also tracks the red rim against the white board. A trained model is optional.
 
 ## First look
 
@@ -21,12 +21,13 @@ calibration, it should say `uncalibrated` and show a cyan outline. Press **Q** t
 
 ## Mount and calibrate
 
-1. [Print the marker and checkerboard](../output/pdf/aruco_DICT_4X4_50_id7_36mm.pdf)
-   on separate sheets at actual size. Verify the 100 mm bar and measure both
-   black edges at **36 mm**. Keep the 9 mm white margin. Place one flat copy
-   on the rotating deck with the arrow toward its high edge. Keep the spare
-   out of view. This sheet uses **DICT_4X4_50, ID 7**. If using another print,
-   match its dictionary in `config_rig.json` before calibration.
+1. Print the [three markers](../output/pdf/rig-markers.pdf) at actual size.
+   Confirm the 100 mm scale bar and both **36 mm** black edges. Keep the
+   9 mm white margin on each side. Mount one of each ID, flat, as described
+   below. A duplicate in view invalidates that ID. The dictionary is
+   **DICT_4X4_50**. Use page two of the
+   [checkerboard PDF](../output/pdf/aruco_DICT_4X4_50_id7_36mm.pdf)
+   for lens calibration. Keep spare prints away from the camera.
 2. Fix the webcam above and slightly to one side of the red player's end.
    A starting point to try is 54 cm above the table, 22 cm to the player's
    left and 17 cm behind the near end. Frame the full hoop travel, backboard,
@@ -38,10 +39,12 @@ calibration, it should say `uncalibrated` and show a cyan outline. Press **Q** t
    views, varying distance, position and tilt across the frame. The default
    board has 9 × 6 interior corners. Press **I** to fit lens parameters.
    A fit over 1 pixel RMS is rejected. Restart to discard bad views.
-4. Remove the board. Set the launcher to its true mechanical center with
-   the camera and game in their final locations. With one cyan outline on
-   the tag, press **Z**. If the game or camera moves, repeat **Z**. If lens
-   settings or resolution change, repeat the lens calibration too.
+4. Remove the checkerboard. Check that the preview shows 7, 8 and 9
+   with `Rig tracked`. It solves the camera pose automatically. **Z** is
+   optional for a launcher-only fallback. To use it, center the launcher
+   mechanically and press **Z** with ID 7 fully visible. Recapture this
+   fallback if the camera or game moves. A change in lens, zoom, focus
+   or resolution requires a new lens calibration.
 5. Check the green cross on the rim. If needed, use **R** to box the full
    path of the red basket and **O** to box the actual rim opening in one
    frame. **H** samples a tight patch of red plastic, **B** a tight patch
@@ -65,30 +68,53 @@ use a recording from the same fixed camera at the calibrated resolution.
 
 ## Camera placement and 3D transforms
 
-The mounting position above is a starting point. Use any fixed view where the
-rim, lever and all four tag corners stay visible and the backboard appears
-above the rim. At center, **Z** uses the calibrated lens, 36 mm square and
-known deck geometry to locate the launcher pivot and zero orientation in
-camera coordinates. Each new yaw rotates about that pivot. The lever still
-needs its own visual measurement. Two visible copies of ID 7 are ambiguous
-and the current detector rejects them.
+The origin is on the yaw axis at the base of the raised red lane.
++X points toward the red player, +Y to that player's right, +Z up.
+The default centers below are **simulator dimensions** in millimetres
+relative to this origin, with the launcher straight and the rail centered.
 
-The current hoop output is in pixels. To recover a 3D rim pose, choose one
-of these extensions.
+| ID | Mount | Center (X, Y, Z) mm | Top of the print |
+| --- | --- | --- | --- |
+| 9 | Fixed playing surface | (−146.1, 25, 22.459) | Toward the backboard, on the 4.2856° slope |
+| 8 | Moving backboard | (−268.3, 0, 200) | Toward the arch, flat over the score display |
+| 7 | Rotating deck | (70.4, 20, 142.844) | Up the 35° slope |
 
-- **One tag and a measured rail.** Keep ID 7 on the launcher. Measure the
-  rim center at both rail endpoints in the zeroed base frame and the rim's
-  fixed orientation. Project that line into the camera and fit the lateral
-  position to each detected rim center. Choose a view where the endpoints
-  are well separated. One physical tag can be moved between known mounts
-  during setup if the camera and base stay fixed.
-- **Two simultaneous tags.** Keep ID 7 on the launcher and use ID 8 from
-  the same dictionary on the moving backboard. Measure the rigid transform
-  from each tag to its part, including rotation. With `T_A_B` mapping
-  coordinates from B into A, compute `T_camera_rim = T_camera_8 @ T_8_rim`
-  and `T_launcher_rim = inverse(T_camera_launcher) @ T_camera_rim`.
-  This requires adding a second pose solve to the detector. A stationary
-  housing tag alone would miss the carriage motion.
+The board print covers the digits. If it sits somewhere else, record its
+actual center when the rail is centered. Measure all three centers, slopes
+and the neutral rim center (default −230, 0, 170 mm) before physical use.
+Enter **metres** in `config_rig.json` before calibration or edit your saved
+config under `launcher` and `references`. Keep each paper's right edge
+toward +Y at neutral. The model assumes pure yaw, a sliding board, and a
+level rim whose axes stay parallel to the base. If the paper rotates on
+its mount or the board tilts, update the mount geometry too.
+
+A calibrated camera can start at a different angle each session. The court
+tag anchors a fresh pose in each frame. All visible corners refine it
+jointly with the launcher yaw and rail displacement. A fit above 2 px RMS
+or outside the motion bounds is rejected. Keep the webcam still during
+a run so image velocities, ROIs and timing stay meaningful. Recheck the
+rim and cup overlays after moving it. The reference tag alone cannot
+measure a missing moving part.
+
+A 4×4 `T_A_B` maps a column point from frame B into A. To obtain the two
+moving poses in camera coordinates from a tracked JSON record, use
+
+```python
+import numpy as np
+
+rig = state["rig"]
+if rig["status"] == "tracked":
+    camera_base = np.array(rig["T_camera_base"])
+    camera_launcher = camera_base @ rig["T_base_launcher"]
+    camera_rim = camera_base @ rig["T_base_rim"]
+    launcher_rim = np.array(rig["T_launcher_rim"])
+```
+
+The launcher transform tracks the yaw pivot. Use `launcher.lever_deg` and
+`launcher.cup_px` for the separate lever and cup. With a saved zero, the
+launcher may keep reporting its own observations while the court tag is
+lost. The rig transforms still clear. The [Pico controller](../backend/README.md)
+requires fresh observations before initiating a cycle.
 
 ## Reading a frame
 
@@ -98,9 +124,12 @@ with positive Z away from the camera.
 
 | Field | Interpretation |
 | --- | --- |
+| `rig.status` | `tracked` for all three, `partial` if the court is visible but one or both moving tags are missing, `missing` without the court, `uncalibrated` without usable lens data or `rejected` for a bad fit. Unobservable transforms are null. |
+| `rig.corners_px`, `rig.error_px` | Decoded black corners keyed by ID and RMS reprojection error. |
+| `rig.yaw_deg`, `rig.hoop_offset_m` | Rotation about +Z and signed rail displacement along +Y. The relative transform is inverse(`T_base_launcher`) × `T_base_rim`. |
 | `hoop` | Filtered rim center `x_px`, `y_px` and velocity `vx_px_s`, `vy_px_s`. Wait for `velocity_ready`. During a brief gap `observed` is false and the position coasts. After 150 ms the track expires. |
 | `launcher.status` | `missing` for no usable unique tag, `uncalibrated` for corners only, `rejected` for an implausible fit and `tracked` for accepted base pose. |
-| `launcher.pivot_camera_m`, `marker_camera_m`, `yaw_deg` | Fixed rotation center from the zero view, current marker center and signed yaw around the upright axis relative to zero. `error_px` is the RMS corner residual. |
+| `launcher.pivot_camera_m`, `marker_camera_m`, `yaw_deg` | Fixed rotation center from the court or zero view, current marker center and signed yaw around the upright axis relative to zero. `error_px` is the RMS corner residual. |
 | `launcher.cup_px`, `ball_in_cup` | Projected cup center and occupancy. True means loaded, false means empty and null means uncertain. The separate `ball` track can follow a loose ball. |
 | `launcher.lever_deg`, `lever` | Estimated depression in one-degree steps from 0 to 7, and `rest`, `press`, `release` or `unknown`. A press starts at 3° and the first observed return to 1° or less reports release for one frame. |
 | `prediction`, `shot` | Existing hoop prediction and optional manually armed crossing estimate. A lever release alone cannot confirm a ball left the cup or scored. |

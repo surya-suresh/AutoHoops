@@ -77,6 +77,8 @@ class VisionPipeline:
         if self.launcher:
             state['schema'] = 2
             state['launcher'] = launcher
+            if self.launcher.rig is not None:
+                state['rig'] = self.launcher.rig
         return state, (hm, bm)
 
 
@@ -88,6 +90,14 @@ def launcher_label(s):
 def draw(frame,state,*,show_diagnostics=True):
     if 'launcher' in state:
         s = state['launcher']
+        rig = state.get('rig')
+        if rig:
+            for marker_id, corners in rig['corners_px'].items():
+                pts = np.rint(corners).astype(np.int32)
+                if int(marker_id) != s['marker_id']:
+                    cv2.polylines(frame, [pts], True, (0, 205, 255), 2, cv2.LINE_AA)
+                cv2.putText(frame, marker_id, tuple(pts[0] - [18, 4]), cv2.FONT_HERSHEY_SIMPLEX,
+                            .55, (0, 205, 255), 2, cv2.LINE_AA)
         if s['corners_px'] is not None:
             points = np.rint(s['corners_px']).astype(np.int32)
             cv2.polylines(frame, [points], True, (255, 230, 0), 2, cv2.LINE_AA)
@@ -105,6 +115,12 @@ def draw(frame,state,*,show_diagnostics=True):
                 if not hoop['observed']:
                     label += '   (coast)'
             for color, width in [((0, 0, 0), 4), ((255, 230, 0), 1)]:
+                if rig:
+                    info = 'Rig ' + rig['status']
+                    if rig['hoop_offset_m'] is not None:
+                        info += f"   rail {1000 * rig['hoop_offset_m']:+.1f} mm"
+                    cv2.putText(frame, info, (10, frame.shape[0]-78),
+                                cv2.FONT_HERSHEY_SIMPLEX, .65, color, width, cv2.LINE_AA)
                 cv2.putText(frame, label, (10, frame.shape[0]-48),
                             cv2.FONT_HERSHEY_SIMPLEX, .65, color, width, cv2.LINE_AA)
                 cv2.putText(frame, launcher_label(s), (10, frame.shape[0]-18),

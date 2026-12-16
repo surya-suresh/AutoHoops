@@ -3,6 +3,7 @@ import cv2
 import numpy as np
 
 from detection import Detection, hsv_mask
+from markers import MarkerDetector, RigLayout, mount, square
 
 
 def rotation(axis, degrees):
@@ -10,47 +11,34 @@ def rotation(axis, degrees):
 
 
 def marker_corners(frame, cfg):
-    dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, cfg['dictionary']))
-    params = cv2.aruco.DetectorParameters()
-    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-    detector = cv2.aruco.ArucoDetector(dictionary, params)
-    corners, ids, _ = detector.detectMarkers(frame)
-    if ids is None:
-        return None
-    matches = np.flatnonzero(ids.ravel() == cfg['id'])
-    if len(matches) != 1:
-        return None
-    q = corners[matches[0]].reshape(4, 2).astype(float)
-    if np.min(np.linalg.norm(q - np.roll(q, 1, axis=0), axis=1)) < cfg['min_side_px']:
-        return None
-    return q
+    return MarkerDetector(cfg).detect(frame).get(cfg['id'])
 
 
 class RigPose:
     """The marker's centre is offset from the turntable axis. Learn the fixed
     camera-to-base transform once, then fit the single moving joint to all corners.
     """
-    def __init__(self, cfg):
+    def __init__(self, cfg, camera_base=None):
         camera, marker = cfg['camera'], cfg['launcher']
         self.K = np.asarray(camera.get('matrix', []), float)
         self.dist = np.asarray(camera.get('distortion', []), float)
         self.center = np.asarray(marker['center_m'], float)
-        tilt = np.radians(marker['tilt_deg'])
-        c, s = np.cos(tilt), np.sin(tilt)
-        # Columns are marker right, up the deck, and face normal in the yaw frame.
-        axes = np.array([[0, -c, s], [1, 0, 0], [0, s, c]])
-        square = marker['size_m'] / 2 * np.array(
-            [[-1., 1, 0], [1, 1, 0], [1, -1, 0], [-1, -1, 0]])
-        self.corners = self.center + square @ axes.T
+        axes = mount(marker)[:3, :3]
+        paper = square(marker['size_m'])
+        self.corners = self.center + paper @ axes.T
+        if camera_base is not None:
+            T = np.asarray(camera_base, float)
+            self.R, self.pivot = T[:3, :3], T[:3, 3]
+            return
         q = np.asarray(marker['zero_corners_px'], float)
         if (self.K.shape != (3, 3) or self.dist.size not in (4, 5, 8, 12, 14)
                 or q.shape != (4, 2) or min(self.K[0, 0], self.K[1, 1]) <= 0
                 or not all(np.isfinite(a).all() for a in [self.K, self.dist, q])):
             raise ValueError('Invalid rig camera calibration or zero reference')
-        ok, rv, tv = cv2.solvePnP(square, q, self.K, self.dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+        ok, rv, tv = cv2.solvePnP(paper, q, self.K, self.dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
         if not ok or tv[2, 0] <= 0:
             raise ValueError('Cannot resolve zero reference pose')
-        rv, tv = cv2.solvePnPRefineLM(square, q, self.K, self.dist, rv, tv)
+        rv, tv = cv2.solvePnPRefineLM(paper, q, self.K, self.dist, rv, tv)
         self.R = cv2.Rodrigues(rv)[0] @ axes.T
         self.pivot = tv.ravel() - self.R @ self.center
         error = self.project(self.corners, 0) - q
@@ -99,6 +87,9 @@ def lever_sweep(points):
 lip = UNIT_CIRCLE[(abs(CIRCLE) > 0.55) & (abs(CIRCLE) < np.pi / 2)] * 0.0183
 lip[:, 0] += 0.0454 - 0.0183
 LIP = lever_sweep(np.column_stack((lip, top_z(lip[:, 0]))))
+# The empty cup shows both edges of the 4.5 mm plate. Fitting just its
+# top can mistake the lower silhouette for a few degrees of depression.
+LIP_EDGES = np.concatenate((LIP, lever_sweep(LIP[0] - [0, 0, .0045])), axis=1)
 BALL = lever_sweep([CUP_X, 0, top_z(CUP_X) + np.sqrt(BALL_R**2 - 0.0116**2)])
 CUP = lever_sweep([CUP_X, 0, top_z(CUP_X)])
 
@@ -111,7 +102,7 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg):
         return None, None, None
     radius = BALL_R * np.diag(pose.K)[:2] / depth[:, None]
     circles = radius[:, None, :] * UNIT_CIRCLE
-    edge = pose.project(LIP.reshape(-1, 3), yaw).reshape(len(ANGLES), -1, 2)
+    edge = pose.project(LIP_EDGES.reshape(-1, 3), yaw).reshape(len(ANGLES), -1, 2)
     points = np.vstack([(uv[:, None] + circles).reshape(-1, 2), edge.reshape(-1, 2)])
     x, y, w, h = cv2.boundingRect(points.astype(np.float32))
     x, y, w, h = x - 4, y - 4, w + 8, h + 8
@@ -140,7 +131,13 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg):
     crop = cv2.GaussianBlur(frame[y:y+h, x:x+w].astype(np.float32), (5, 5), 1)
     dx, dy = cv2.Sobel(crop, -1, 1, 0), cv2.Sobel(crop, -1, 0, 1)
     magnitude = np.sqrt(np.sum(dx**2 + dy**2, axis=2))
-    scores = sample(magnitude, edge).mean(axis=1)
+    gradients = sample(magnitude, edge)
+    if loaded:
+        scores = gradients.mean(axis=1)
+    else:
+        # The lower edge can be hidden by the housing at low camera angles.
+        top, bottom = np.split(gradients, 2, axis=1)
+        scores = (2 * top.mean(axis=1) + bottom.mean(axis=1)) / 3
     best = int(scores.argmax())
     if scores[best] < 75 or np.ptp(scores) < 20:
         return None, None, None
@@ -151,7 +148,11 @@ class LauncherTracker:
     def __init__(self, cfg):
         self.cfg = cfg
         marker = cfg['launcher']
-        self.pose = RigPose(cfg) if marker.get('zero_corners_px') is not None else None
+        self.detector = MarkerDetector(marker)
+        self.layout = RigLayout(cfg) if 'references' in cfg else None
+        self.zero_pose = RigPose(cfg) if marker.get('zero_corners_px') is not None else None
+        self.pose = self.zero_pose
+        self.rig = None
         self.pressed = False
         self.last_t = None
 
@@ -185,11 +186,20 @@ class LauncherTracker:
         state = dict(status='missing', marker_id=cfg['id'], corners_px=None,
                      marker_camera_m=None, pivot_camera_m=None, yaw_deg=None,
                      error_px=None, cup_px=None, ball_in_cup=None, lever_deg=None)
-        q = marker_corners(frame, cfg)
+        tags = self.detector.detect(frame)
+        self.rig = self.layout.estimate(tags) if self.layout else None
+        self.pose = self.zero_pose
+        if self.rig and self.rig['T_base_launcher'] is not None:
+            self.pose = RigPose(self.cfg, self.rig['T_camera_base'])
+        q = tags.get(cfg['id'])
         if q is not None:
             state.update(status='uncalibrated', corners_px=q.tolist())
             if self.pose is not None:
-                yaw, error = self.pose.fit(q)
+                if self.rig and self.rig['yaw_deg'] is not None:
+                    yaw = self.rig['yaw_deg']
+                    error = float(np.linalg.norm(q - self.pose.project(self.pose.corners, yaw)) / 2)
+                else:
+                    yaw, error = self.pose.fit(q)
                 state.update(status='rejected', error_px=error)
                 if error <= cfg['max_error_px'] and abs(yaw) <= cfg['max_yaw_deg']:
                     marker = self.pose.pivot + self.pose.R @ rotation([0, 0, 1], yaw) @ self.pose.center

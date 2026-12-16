@@ -4,6 +4,7 @@ from pathlib import Path
 import cv2,numpy as np
 from detection import detect
 from launcher import RigPose, marker_corners
+from markers import MarkerDetector, RigLayout
 from vision import open_source, rig_config
 
 
@@ -63,7 +64,9 @@ def main():
     cap, live = open_source(a.source, cfg)
     print('H selects hoop color | B ball color | R hoop region | T ball region | O rim offset | S save | Q quit')
     if rig:
-        print('C captures a checkerboard view | I fits intrinsics | Z records the centred launcher')
+        detector = MarkerDetector(cfg['launcher'])
+        layout = RigLayout(cfg) if 'references' in cfg else None
+        print('C captures a checkerboard view | I fits intrinsics | Z records a launcher-only zero')
     try:
         while True:
             ok,frame=cap.read()
@@ -73,9 +76,16 @@ def main():
                 if frame.shape[:2] != (cfg['camera']['height'], cfg['camera']['width']):
                     raise ValueError('Set camera width and height to the actual capture resolution')
                 preview = frame.copy()
-                q = marker_corners(frame, cfg['launcher'])
-                if q is not None:
-                    cv2.polylines(preview, [q.round().astype(np.int32)], True, (255, 230, 0), 2)
+                tags = detector.detect(frame)
+                for key, q in tags.items():
+                    color = (255, 230, 0) if key == cfg['launcher']['id'] else (0, 205, 255)
+                    pts = q.round().astype(np.int32)
+                    cv2.polylines(preview, [pts], True, color, 2)
+                    cv2.putText(preview, str(key), tuple(pts[0] - [18, 4]),
+                                cv2.FONT_HERSHEY_SIMPLEX, .6, color, 2)
+                if layout:
+                    cv2.putText(preview, 'Rig ' + layout.estimate(tags)['status'], (12, 28),
+                                cv2.FONT_HERSHEY_SIMPLEX, .7, (0, 205, 255), 2)
                 rim, _ = detect(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), cfg['hoop'])
                 if rim:
                     cv2.drawMarker(preview, (round(rim.x), round(rim.y)), (0, 255, 0))
@@ -92,7 +102,8 @@ def main():
                         views.append(corners)
                         print(f'Captured view {len(views)}')
                     elif key == ord('i'):
-                        print(f'Lens fit RMS {calibrate_lens(cfg, a.board, views):.3f} px. Set zero again.')
+                        print(f'Lens fit RMS {calibrate_lens(cfg, a.board, views):.3f} px. '
+                              'Show the rig tags or set a launcher-only zero with Z.')
                     else:
                         set_zero(cfg, frame)
                         print('Recorded zero. S saves this calibration.')

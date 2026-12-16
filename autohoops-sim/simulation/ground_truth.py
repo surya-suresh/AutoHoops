@@ -146,6 +146,17 @@ class GroundTruth:
         for side in self.opt["sides"]:
             gt["hoops"][side] = self._hoop(cam, side, sem, depth, (rim_stats or {}).get(side))
         gt["hoop"] = gt["hoops"].get(self.opt["target_side"])
+        if sim.product.markers and sim.renderer is not None:
+            gt["markers"] = {}
+            for node, marker in sim.product.markers.items():
+                # Project the outer black corners in decoded ArUco order.
+                h = marker["size_m"] / 2
+                corners = np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]])
+                world = np.array(sim.renderer.nodes[node].world.matrix)
+                uv, _ = cam.project(_to_world(world, corners))
+                gt["markers"][node] = dict(marker, T_world_marker=world.tolist(),
+                                           T_camera_marker=(cam.T_cam_world @ world).tolist(),
+                                           corners_px_amodal=uv.tolist())
         return gt
 
     def _hoop(self, cam, side, sem, depth, rim_stats):

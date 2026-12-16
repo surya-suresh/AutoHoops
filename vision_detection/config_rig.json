@@ -7,6 +7,12 @@
     "max_gap_s": 0.12,
     "zero_corners_px": null
   },
+  "references": {
+    "court": {"id": 9, "center_m": [-0.1461, 0.025, 0.022459], "tilt_deg": 4.2856},
+    "backboard": {"id": 8, "center_m": [-0.2683, 0, 0.200], "tilt_deg": 90},
+    "rim_center_m": [-0.230, 0, 0.170], "max_offset_m": 0.044,
+    "max_error_px": 2.0
+  },
   "hoop": {"rim": true, "hsv_low": [170, 105, 60], "hsv_high": [8, 255, 255],
     "min_area": 350, "max_area": 35000, "min_circularity": 0.10,
     "roi": null, "offset_px": [0, 0], "rim_band_offset_fraction": 0.035,

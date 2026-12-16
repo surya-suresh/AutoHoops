@@ -247,6 +247,45 @@ def test_rig_camera_sees_cup_and_waits_for_the_cam():
         viewer.canvas.close()
 
 
+def test_three_tags_register_the_game_from_pixels_without_a_zero(monkeypatch):
+    from simulation.camera import SimulatedCamera
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "vision_detection"))
+    from vision import VisionPipeline, rig_config
+
+    sim = Simulation(overrides=ON)
+    cam = SimulatedCamera(sim=sim, mode="external", seed=23,
+                          ground_truth={"depth": False, "masks": False})
+    cfg = rig_config(simulated=True)
+    cfg["launcher"]["zero_corners_px"] = None
+    pipeline = VisionPipeline(cfg)
+    try:
+        for yaw, offset in [(-30, .038), (0, 0.), (30, -.027)]:
+            sim.set_manual_position(offset)
+            sim.launchers["red"].pose(yaw=yaw)
+            sim.apply()
+            ok, frame = cam.read()
+            assert ok
+            state, _ = pipeline.process(frame, cam.timestamp)
+            rig = state["rig"]
+            assert rig["status"] == "tracked"
+            assert rig["yaw_deg"] == pytest.approx(yaw, abs=1.5)
+            assert rig["hoop_offset_m"] == pytest.approx(offset, abs=.003)
+            assert state["launcher"]["yaw_deg"] == pytest.approx(rig["yaw_deg"], abs=.01)
+            markers = cam.ground_truth["markers"]
+            assert {m["id"] for m in markers.values()} == {7, 8, 9}
+            for m in markers.values():
+                assert m["size_m"] == .036
+                np.testing.assert_allclose(rig["corners_px"][str(m["id"])],
+                                           m["corners_px_amodal"], atol=2.)
+            rim = sim.hoop_state("red")["rim_center_world"]
+            expected = cam.model.T_cam_world @ np.r_[rim, 1.]
+            actual = np.array(rig["T_camera_base"]) @ rig["T_base_rim"]
+            np.testing.assert_allclose(actual[:, 3], expected, atol=.006)
+            sim.step(1 / cam.fps)
+    finally:
+        cam.release()
+
+
 def test_rig_webcam_tracks_motion_and_release_without_state_input():
     from app.viewer import Viewer
     viewer = Viewer(offscreen=True, mechanism=True)

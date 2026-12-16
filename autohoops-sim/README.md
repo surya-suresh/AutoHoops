@@ -17,7 +17,7 @@ Requires macOS on Apple Silicon and Python 3.12 or 3.13. Run setup from
 
 This creates a shared environment at `autohoops-sim/.venv`, installs the
 simulator and vision dependencies with the simulator's OpenCV 5.1 pin, checks
-the GPU, and runs both test suites. Use this environment for the
+the GPU, and runs the simulator, vision and backend tests. Use this environment for the
 [vision pipeline](../vision_detection/README.md) too.
 
 ## Running
@@ -278,19 +278,28 @@ excess travel or no release block a simulated ball launch. Run
 setup, CAD nominal pose, nose variants and slot extremes. The script
 reports unusable settings separately from interference in usable ones.
 
-### Yaw marker and webcam placement
+### Three-marker rig and webcam placement
 
-The drive carries an ArUco marker (`DICT_4X4_50`, id 7, 36 mm with a 9 mm quiet zone) on a deck
-bolted to the firing gantry, tilted 35° toward the player. It turns with the launcher, so the
-webcam can measure yaw. In the semantic render it is `aruco_marker` (30) and its quiet zone is
-`aruco_quiet` (31). Its pose in the launcher frame is in `assets/mechanism/mechanism.json` → `marker`.
+Run `./launch.sh mechanism --vision` for the red rig. All three
+[printable tags](../output/pdf/rig-markers.pdf) use DICT_4X4_50 with a
+36 mm black square and a 9 mm white margin. ID 9 stays fixed on the
+inclined court, 8 slides with the backboard over the score display and
+7 turns with the launcher deck. The extra mounts are configured in
+`configs/product.yaml` under `mechanism.reference_markers`. The deck uses
+the exported CAD pose in `assets/mechanism/mechanism.json`.
 
-Run `./launch.sh mechanism --vision` for the red rig. The elevated
-`mechanism_pose` in `configs/camera.yaml` keeps the cup visible throughout
-the ±30° sweep. The preview uses the 1280×720 zero-yaw calibration in
-[`config_sim.json`](../vision_detection/config_sim.json). Keep the simulated
-webcam at that pose and lens setting. The inspection camera can move freely.
-The separate [webcam guide](../vision_detection/RIG.md) covers physical calibration.
+The semantic labels are `aruco_marker` (30), `aruco_quiet` (31),
+`aruco_board` (32) and `aruco_court` (33). When enabled, the renderer's
+ground truth includes `markers` keyed by node with world and camera
+transforms and projected black corners, including occluded corners.
+The vision pipeline sees only the rendered image and timestamp.
+
+The elevated `mechanism_pose` in `configs/camera.yaml` keeps the cup visible
+throughout the ±30° sweep. [config_sim.json](../vision_detection/config_sim.json)
+holds its lens calibration, regions of interest and an optional launcher-only
+zero. The inspection camera can move freely. See the
+[webcam guide](../vision_detection/RIG.md) for physical calibration and
+the base, launcher and rim transforms.
 
 The viewer shows measured tag coordinates in camera space, signed yaw,
 occupancy, lever phase and rim motion. A cyan cross marks the cup.
@@ -299,12 +308,15 @@ wait for a tracked tag, loaded cup at rest and appropriate hoop forecast.
 The forecast includes the cam delay. A moving hoop can reverse during the
 forecast, so a release can still miss.
 
-Run `./launch.sh check-vision --video /tmp/rig.mp4 --log /tmp/rig.json`
+Run `./launch.sh check-vision --video /tmp/rig.mp4 --log /tmp/rig.json --states /tmp/rig.jsonl`
 to measure five cycles from −30° to +30° with moving hoops. The check feeds
 only images and timestamps to vision, then scores the results against the
 simulated positions, lever motion, release times and ball flight. An observed
 release is the first frame of lever return. Hidden objects can coast briefly
-and those frames do not count as detections.
+and those frames do not count as detections. The optional `--states` file
+contains only vision observations for the [backend](../backend/README.md).
+For a closed-loop test, run `autohoops-sim/.venv/bin/python -B -m backend.check_sim --moving`
+from the repository root.
 
 | Script | What it does | Output |
 |---|---|---|

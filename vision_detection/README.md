@@ -4,7 +4,9 @@
 for the red rim, launcher pose, cup occupancy and lever phases. The commands
 below use the original profiles unless you supply `--rig` or a saved rig config.
 
-Standalone Python/OpenCV perception for EECS 149/249A AutoHoops. Runs on a laptop; the Pico remains responsible for servo PWM, IR timestamps, and the READY/COCK/TRACK/FIRE/SCORE/RELOAD/FAULT state machine. No code in this folder fires a launcher. Surya can replace the optional hoop prediction model without changing the detector.
+Python/OpenCV runs on the laptop. The [controller](../backend/README.md)
+accepts the rig profile's schema 2 observations and runs the two-servo cycle
+on a Pico 2 W. The vision CLI alone only produces observations and telemetry.
 
 ## 1. Install and run
 
@@ -168,11 +170,11 @@ if state['hoop'] and state['hoop']['observed'] and state['hoop']['velocity_ready
 
 Call `pipeline.reset()` when your source clock restarts or the camera calibration changes.
 
-Every JSONL line is a `vision_state` schema 1. `t_s` uses host-monotonic elapsed time for a physical webcam, the capture clock for a live simulator, or media time (with a nominal FPS fallback) for replay. A camera's read-completion time is not exposure time; OS/camera buffering introduces unknown delay. `hoop`/`ball` are either null or filtered `x_px,y_px,vx_px_s,vy_px_s,observed,age_s,velocity_ready,measurement`. `measurement` contains raw centroid (offset-corrected for hoop) and contour radius, or null on coasting. Only fresh observed samples with ready velocity should be used for scheduling. `velocity_ready` is a warm-up flag, NOT a validated confidence score. `prediction` may be null, or contains `method`, `target_t_s`, `x_px`, `horizon_s`, and when fitted, `period_s`, `fit_rmse_px`. Sinusoid is just a baseline for cyclic horizontal motion; don't assume the real toy is sinusoidal. The constant-velocity fallback is diagnostic only, particularly near reversals. If using raw observations, Surya should not apply the same filter again unnecessarily. Reset/reinitialize the model if camera or geometry changes. `shot` is an event or null. The signed error is ball x minus hoop x when their image y coordinates cross during downward motion. It is not a true 3D miss distance or score; use IR for ground truth.
+The original profiles use `vision_state` schema 1. The [rig profile](RIG.md) uses schema 2 and adds launcher and rig poses. `t_s` uses host-monotonic elapsed time for a physical webcam, the capture clock for a live simulator, or media time (with a nominal FPS fallback) for replay. A camera's read-completion time is not exposure time; OS/camera buffering introduces unknown delay. `hoop`/`ball` are either null or filtered `x_px,y_px,vx_px_s,vy_px_s,observed,age_s,velocity_ready,measurement`. `measurement` contains raw centroid (offset-corrected for hoop) and contour radius, or null on coasting. Only fresh observed samples with ready velocity should be used for scheduling. `velocity_ready` is a warm-up flag, NOT a validated confidence score. `prediction` may be null, or contains `method`, `target_t_s`, `x_px`, `horizon_s`, and when fitted, `period_s`, `fit_rmse_px`. Sinusoid is just a baseline for cyclic horizontal motion; don't assume the real toy is sinusoidal. The constant-velocity fallback is diagnostic only, particularly near reversals. If using raw observations, Surya should not apply the same filter again unnecessarily. Reset/reinitialize the model if camera or geometry changes. `shot` is an event or null. The signed error is ball x minus hoop x when their image y coordinates cross during downward motion. It is not a true 3D miss distance or score; use IR for ground truth.
 
 Coordinate convention: pixel origin top-left, x positive right, y positive down. Simulation may use metres and y up. Align origins and coordinate frames explicitly. Suggested planar conversion: x_m=(x_px-x0_px)*m_per_px; y_m=-(y_px-y0_px)*m_per_px. Validate with physical landmarks. Estimate flight time and launch delay independently from measured tests. For the timing-only control, choose impact time where x_hoop(t_impact) equals calibrated ball impact x, then t_command=t_impact-servo_delay-flight_time. Add processing/communication lead time, only schedule future reachable commands, account for camera frame age; use Pico clock for actual deadline. Do not convert host time to Pico time without synchronization or a measured relative delay protocol. Near reversals, use full model, not error/velocity division. Keep the IR baseline independent.
 
-## 5. Optional Pico serial telemetry (not a firmware implementation)
+## 5. Optional V1 serial telemetry
 
 ```sh
 python vision.py --source 0 --config config_local.json --serial /dev/cu.usbmodemXXXX
@@ -184,7 +186,7 @@ Windows example `--serial COM5`; Linux `/dev/ttyACM0`. The port must expose the 
 V1,seq,host_elapsed_us,valid,x_px,vx_px_s,read_to_send_us\n
 ```
 
-Valid=1 only when hoop directly observed and velocity initialized. Valid=0 means x/v placeholders must be ignored. `host_elapsed_us` is relative to app start (not Pico epoch). `read_to_send_us` measures host time since read completion and excludes exposure, camera buffering, USB transit and Pico parsing. Packet loss/disconnect is possible; Pico should reject malformed, invalid, out-of-order, or stale packets, reset sequence expectations on reconnection, and use a receive-time watchdog (e.g. 300 ms at 10 Hz). Do not trigger the servo from these packets alone. No Pico code has been modified; agree on parser, clock sync, scheduling message, acknowledgments, interlocks, and manual arming separately. Serial telemetry requires a physical webcam index. The existing repository/firmware has not been inspected or modified.
+Valid=1 only when hoop directly observed and velocity initialized. Valid=0 means x/v placeholders must be ignored. `host_elapsed_us` is relative to app start (not Pico epoch). `read_to_send_us` measures host time since read completion and excludes exposure, camera buffering, USB transit and Pico parsing. Packet loss/disconnect is possible; Pico should reject malformed, invalid, out-of-order, or stale packets, reset sequence expectations on reconnection, and use a receive-time watchdog (e.g. 300 ms at 10 Hz). V1 telemetry requires a physical webcam index. For two-servo control, use [backend.run](../backend/README.md), which handles the separate AH1 protocol, acknowledgments and manual arming. Open only one serial client at a time.
 
 ## 6. Evaluation and next steps
 

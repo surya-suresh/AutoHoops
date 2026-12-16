@@ -98,6 +98,11 @@ launcher:
 mechanism:
   enabled: false
   sides: [red]              # launchers fitted with the servos
+  # Fixed court and moving board use the launcher's 36 mm DICT_4X4_50 format.
+  # Offsets use the red lane frame. Match the physical mounts in config_rig.json.
+  reference_markers:
+    court: {id: 9, x: 0.155, y: 0.025}    # from the tower center
+    backboard: {id: 8, y: 0.0, z: 0.200}  # centered over the score display
   yaw_rate_deg_s: 120       # servo slew rates used for the animation
   press_rate_deg_s: 150
   return_rate_deg_s: 300

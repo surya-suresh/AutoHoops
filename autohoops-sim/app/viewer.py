@@ -526,6 +526,12 @@ class Viewer:
                     launcher = self.vision_state.get("launcher")
                     if launcher is not None:
                         imgui.text(self._launcher_label(launcher))
+                        rig = self.vision_state.get("rig")
+                        if rig:
+                            label = f"Rig {rig['status']}   tags {', '.join(rig['corners_px']) or 'missing'}"
+                            if rig["hoop_offset_m"] is not None:
+                                label += f"   rail {rig['hoop_offset_m'] * 1000:+.1f} mm"
+                            imgui.text(label)
                         hoop = self.vision_state["hoop"]
                         if hoop:
                             imgui.text(f"Rim ({hoop['x_px']:.1f}, {hoop['y_px']:.1f}) px   "
