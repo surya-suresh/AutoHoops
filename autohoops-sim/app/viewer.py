@@ -2,7 +2,8 @@
 
 Run with ./launch.sh. Mouse: left-drag orbit, right-drag pan, scroll zoom.
 Keys: WASD/QE fly (Shift faster), Space pause, . step, R reset view,
-1-7 preset views, V webcam viewpoint, F frustum, G label overlay, H hide GUI.
+1-9 preset views, V webcam viewpoint, F frustum, G label overlay, H hide GUI,
+L launch a ball in practice mode or with the mechanism fitted.
 
 The view camera is separate from the simulated webcam, which is set up in the
 "Webcam" panel or configs/camera.yaml.
@@ -41,6 +42,8 @@ PRESETS = {  # name: (position, target)
     "5 Hoop close-up": ((0.22, 0.10, 0.20), (0.035, 0.0, 0.16)),
     "6 Blue player": ((-0.75, 0.0, 0.26), (-0.05, 0.0, 0.14)),
     "7 Red flight": ((0.165, -0.59, 0.21), (0.106, 0.0, 0.16)),
+    "8 Launcher": ((0.55, -0.34, 0.27), (0.33, -0.02, 0.07)),
+    "9 Launcher side": ((0.32, -0.46, 0.10), (0.32, 0.0, 0.08)),
 }
 RESOLUTIONS = [(640, 480), (1280, 720), (1920, 1080), (800, 600), (1024, 576)]
 MOTION_MODES = ["cam_strokes", "random_strokes", "sinusoidal", "triangle", "constant_speed_bounce", "manual"]
@@ -50,7 +53,7 @@ TABLES = list(WOOD_PRESETS.keys())
 
 class Viewer:
     def __init__(self, size=(1600, 960), offscreen=False, quality=None, camera_config="configs/camera.yaml",
-                 stream=False, stream_name="autohoops_cam"):
+                 stream=False, stream_name="autohoops_cam", mechanism=None):
         self.offscreen = offscreen
         if offscreen:
             from rendercanvas.offscreen import RenderCanvas
@@ -59,7 +62,7 @@ class Viewer:
             from rendercanvas.glfw import RenderCanvas
             self.canvas = RenderCanvas(size=size, title="AutoHoops Sim",
                                        update_mode="continuous", max_fps=60, vsync=True)
-        self.sim = Simulation(quality=quality)
+        self.sim = Simulation(quality=quality, overrides={"product": {"mechanism": {"enabled": True}}} if mechanism else None)
         self.webcam = SimulatedCamera(camera_config, sim=self.sim, mode="external",
                                       ground_truth={"sides": ["red", "blue"], "amodal_masks": True})
         self.renderer = gfx.WgpuRenderer(self.canvas)
@@ -99,6 +102,7 @@ class Viewer:
         self.auto_shooting = False
         self.hold_ball_force = False
         self.arc = None
+        self.arc_yaw = None
         self.show_arc = True
         self.gui_visible = True
         self.keys = set()
@@ -192,6 +196,8 @@ class Viewer:
 
     def set_preset(self, name):
         pos, tgt = PRESETS[name]
+        if self.sim.launchers and name == "7 Red flight":
+            pos, tgt = (0.17, -0.76, 0.20), (0.116, 0.0, 0.167)
         self.view_cam.local.position = pos
         self.view_cam.show_pos(tgt, up=(0, 0, 1))
         self.view_cam.fov = 45
@@ -239,10 +245,14 @@ class Viewer:
             self.last_capture_t = -1e9
         elif k == "r":
             self.set_preset("1 Hero 3/4")
-        elif k in "1234567" and len(k) == 1:
+        elif k in "123456789" and len(k) == 1:
             self.set_preset([p for p in PRESETS if p.startswith(k)][0])
-        elif k == "l" and self.sim.shot is not None and not self.auto_shooting:
-            self.sim.shot.release(self.sim.t, wind_up=True)
+        elif k == "l" and not self.auto_shooting:
+            if self.sim.shot is not None:
+                self.sim.shot.release(self.sim.t, wind_up=True)
+            else:
+                for m in self.sim.launchers.values():
+                    m.fire()
         elif k == "v":
             self.webcam_pov()
         elif k == "f":
@@ -283,7 +293,10 @@ class Viewer:
             if self.sim.shot is not None:
                 config["ball"].update(config["shooting"]["ball"])
                 config["prediction"].update(config["shooting"]["prediction"])
-                config["prediction"]["horizon_s"] = self.sim.shot.flight_s or 0
+                config["prediction"]["horizon_s"] = self.sim.shot.forecast_s or 0
+            if self.sim.launchers:
+                for key, values in self.webcam.cfg.get("mechanism_tracking", {}).items():
+                    config[key].update(values)
             self.vision_pipeline = VisionPipeline(config)
             self._draw_vision = draw
         else:
@@ -332,6 +345,8 @@ class Viewer:
             points = np.array([shot.trajectory(t) for t in times], np.float32)
             self.arc = gfx.Line(gfx.Geometry(positions=points),
                                 gfx.LineSegmentMaterial(thickness=2.5, color="#0DADAD", depth_test=False))
+            self.arc.local.position = shot.world_offset
+            self.arc_yaw = shot.yaw_deg
             self.overlay.add(self.arc)
 
     def _track_vision(self, img):
@@ -346,12 +361,14 @@ class Viewer:
             self.vision_camera_model is not self.webcam.model or timestamp <= self.vision_timestamp
         ):
             self.vision_pipeline.reset()
-        self.vision_state, self.vision_masks = self.vision_pipeline.process(img, timestamp)
         shot = self.sim.shot
+        if shot and shot.phase(timestamp) == "loaded":
+            self.vision_pipeline.cfg["prediction"]["horizon_s"] = shot.forecast_s or 0
+        self.vision_state, self.vision_masks = self.vision_pipeline.process(img, timestamp)
         if self.auto_shooting and shot is not None and self.playing and shot.phase(timestamp) == "loaded":
             ready, self.shot_status = shot.release_window(self.vision_state, self.webcam.model)
             if ready and shot.release(timestamp):
-                self.vision_pipeline.on_launch(timestamp)
+                self.vision_pipeline.on_launch(shot.fired_at)
         if self.show_vision_masks:
             self._upload_vision_masks()
         self.vision_timestamp = timestamp
@@ -412,6 +429,8 @@ class Viewer:
         self.fps_hist = (self.fps_hist + [dt])[-60:]
         if self.playing:
             self.sim.step(dt * self.time_scale)
+        if self.arc is not None and self.sim.shot and self.arc_yaw != self.sim.shot.yaw_deg:
+            self._update_arc()
         self._move(dt)
         if self.preview_on and (self.sim.t - self.last_capture_t >= 1.0 / self.webcam.fps - 1e-9
                                 or self.sim.t < self.last_capture_t):
@@ -455,6 +474,7 @@ class Viewer:
         if self.status:
             imgui.text_colored(imgui.ImVec4(0.5, 1, 0.6, 1), self.status)
         self._gui_sim()
+        self._gui_launchers()
         self._gui_view()
         self._gui_webcam()
         self._gui_sensor()
@@ -579,6 +599,7 @@ class Viewer:
         phase = shot.phase(s.t)
         if not self.auto_shooting and phase == "loaded":
             balls = s.product_cfg["balls"]
+            target = shot.drive.yaw_target if shot.drive else shot.yaw_deg
             if balls.get("mass_g") is not None:
                 _, self.hold_ball_force = imgui.checkbox("Keep force fixed when changing mass", self.hold_ball_force)
                 changed, mass = imgui.input_float("Ball mass (g)", float(balls["mass_g"]), 0.1, 1.0, "%.2f")
@@ -591,12 +612,12 @@ class Viewer:
                             scale = 0
                     if 0.35 <= scale <= 1.25:
                         balls["mass_g"] = mass
-                        shot.configure(shot.yaw_deg, scale)
+                        shot.configure(target, scale)
                         self._update_arc()
                         self.status = ""
                     else:
                         self.status = "Fixed force would exceed the energy slider range"
-            yaw_changed, yaw = imgui.slider_float("Yaw", float(shot.yaw_deg), -30, 30, "%.1f deg")
+            yaw_changed, yaw = imgui.slider_float("Yaw", float(target), -30, 30, "%.1f deg")
             energy_changed, energy = imgui.slider_float("Release energy", float(shot.energy_scale), 0.35, 1.25, "%.3fx")
             if imgui.button("Reference shot"):
                 yaw_changed, yaw, energy = True, 0.0, 1.0
@@ -620,7 +641,15 @@ class Viewer:
         imgui.text(f"Swivel to rim   {depth*1000:.0f} mm along lane")
         imgui.text(f"Horizontal distance now   {planar*1000:.1f} mm")
         timing = f"{shot.flight_s*1000:.0f} ms to rim" if shot.flight_s else "Below rim"
-        imgui.text(f"{shot.speed:.2f} m/s   {timing}   {shot.apex[2]*1000:.0f} mm peak")
+        peak = (shot.apex[2] + shot.world_offset[2]) * 1000
+        imgui.text(f"{shot.speed:.2f} m/s   {timing}   {peak:.0f} mm peak")
+        if shot.drive and shot.phase(s.t) == "loaded":
+            delay = shot.drive.release_delay_s
+            if delay is None:
+                imgui.text("Cannot release. Check cam pose and travel.")
+                return
+            if shot.forecast_s is not None:
+                imgui.text(f"Cam {delay*1000:.0f} ms   Command to rim {shot.forecast_s*1000:.0f} ms")
         load = shot.ball_load()
         unit = "N per gram" if load["per_gram"] else "N"
         imgui.text(f"Mean force on ball ~{load['mean_force_N']:.3f} {unit}")
@@ -629,6 +658,43 @@ class Viewer:
         imgui.text_disabled(f"Assumes {load['stroke_mm']:.1f} mm stroke. Flex is uncalibrated.")
         last = shot.contact or shot.last_result or "-"
         imgui.text(f"Shots {shot.attempts}   Makes {shot.makes}   Last result {last}")
+
+    def _gui_launchers(self):
+        for side, m in self.sim.launchers.items():
+            if not imgui.collapsing_header(f"Launcher servos ({side})", imgui.TreeNodeFlags_.default_open):
+                continue
+            st = m.state
+            linked = side == "red" and self.sim.shot is not None
+            if not linked or self.auto_shooting:
+                ch, v = imgui.slider_float(f"yaw (deg)##{side}", m.yaw_target, -m.yaw_limit, m.yaw_limit, "%.1f")
+                if ch:
+                    m.aim(v)
+            ch, v = imgui.slider_float(f"cam (deg)##{side}", st.cam_deg, m.park, m.end, "%.1f")
+            if ch and st.phase == "parked":
+                m.pose(cam=v)
+                self.sim.apply()
+            if not linked:
+                if imgui.button(f"Cycle servo##{side}"):
+                    m.fire()
+                imgui.same_line()
+            imgui.text(f"{st.phase} | tab {st.drop_m * 1000:.1f} mm | nose fold {st.fold_deg:.0f} deg | shots {st.shots}")
+            noses = list(m.mech["cam"]["noses"])
+            ch, i = imgui.combo(f"cam nose##{side}", noses.index(m.nose), noses)
+            if ch and st.phase == "parked":
+                m.set_adjust(nose=noses[i])
+                self.sim.apply()
+            if imgui.tree_node(f"Mount adjusters (mm)##{side}"):
+                for k, (lo, hi) in m.ranges.items():
+                    ch, v = imgui.slider_float(f"{k}##{side}", m.adjust[k], lo, hi, "%.1f")
+                    if ch and st.phase == "parked":
+                        m.set_adjust({k: v})
+                        self.sim.apply()
+                if imgui.button(f"nominal##{side}") and st.phase == "parked":
+                    m.set_adjust(dict(m.nominal))
+                    self.sim.apply()
+                imgui.text(f"contact {m.contact:.0f} deg, release {m.release:.0f} deg, press {m.peak_m * 1000:.1f} mm"
+                           + ("" if m.usable else "  NOT USABLE on this lever"))
+                imgui.tree_pop()
 
     def _gui_view(self):
         if not imgui.collapsing_header("Inspection camera (viewer)"):
@@ -916,14 +982,21 @@ def main(argv=None):
     mode.add_argument("--auto-shoot", action="store_true", help="use webcam tracking to time shots from the simulated red cup")
     mode.add_argument("--practice", action="store_true", help="inspect a centered red-lane shot in slow motion, L to launch")
     ap.add_argument("--screenshot", default=None, help="render offscreen and save a screenshot of the full UI, then exit")
-    ap.add_argument("--preset", default=None, help="initial inspection view preset number (1-7)")
+    ap.add_argument("--preset", choices=list("123456789"), help="initial inspection view preset number")
     ap.add_argument("--overlay", action="store_true", help="start with the GT overlay enabled")
+    ap.add_argument("--mechanism", action="store_true", help="fit the printed servo mechanism (raises the game 45 mm)")
+    ap.add_argument("--fire", type=float, default=None, help="with --mechanism --screenshot: cam angle to show (0 = release)")
+    ap.add_argument("--yaw", type=float, default=0.0, help="with --mechanism: launcher yaw in degrees")
     ap.add_argument("--run-seconds", type=float, default=0, help="close the window after N seconds (smoke tests)")
     a = ap.parse_args(argv)
     w, h = map(int, a.size.lower().split("x"))
-    v = Viewer((w, h), offscreen=a.screenshot is not None, quality=a.quality, camera_config=a.camera, stream=a.stream)
+    v = Viewer((w, h), offscreen=a.screenshot is not None, quality=a.quality, camera_config=a.camera, stream=a.stream, mechanism=a.mechanism)
     if a.practice:
         v.start_practice()
+    elif "red" in v.sim.launchers:
+        v.sim.set_shooting(True)
+        v._update_arc()
+        v.set_preset("8 Launcher")
     if a.preset:
         v.set_preset([p for p in PRESETS if p.startswith(a.preset)][0])
     v.preview_overlay = a.overlay
@@ -932,8 +1005,13 @@ def main(argv=None):
     elif a.vision or a.masks:
         v.set_vision_tracking(True)
     v.show_vision_masks = a.masks
+    for m in v.sim.launchers.values():
+        m.aim(a.yaw)
+        if a.screenshot:
+            m.pose(yaw=a.yaw, cam=a.fire)
     if a.screenshot:
         v.sim.set_time(0.6)
+        v._update_arc()
         v.playing = False
         v.screenshot(a.screenshot, ticks=4)
         print("saved", a.screenshot)

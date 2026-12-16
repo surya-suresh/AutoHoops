@@ -91,6 +91,19 @@ launcher:
     post_x: 0.0115
     max_drop: 0.0124        # hand-pressed tab travel (rev 3.3 photos, +-3.5 mm; the hard stop was not seen)
 
+# The fitted rig uses the deck and lever contact profile from assets/mechanism/mechanism.json.
+# The optional assembly raises the whole game
+# by 45 mm, which changes every camera view and label. Switch it on here or
+# start with ./launch.sh mechanism.
+mechanism:
+  enabled: false
+  sides: [red]              # launchers fitted with the servos
+  yaw_rate_deg_s: 120       # servo slew rates used for the animation
+  press_rate_deg_s: 150
+  return_rate_deg_s: 300
+  nose: S12                 # S12 (first) | M15 (backup) | L18 (not printed); the printed noses are interchangeable
+  adjust: {fx: 0, fy: 0, fz: -2, yx: 0, yy: 0, beam_spacer: 2}   # mm, see fabrication/README.md
+
 hoop:
   board_width: 0.084
   board_height: 0.097       # including the arched top
@@ -144,6 +157,7 @@ balls:
   count: 8
   placed_on_court: 5        # balls resting in the red lane
   placed_on_court_blue: 3
+  in_cup: []                # sides with a ball waiting in the launcher cup, e.g. [red]
 
 # Fixed release calibration in SI units. See outputs/launch_calibration.
 # These are independent of subsequent changes to the hoop or lever geometry.
@@ -174,4 +188,5 @@ materials:   # sRGB hex colours; PBR roughness/metalness
   button_red:     {color: "#D51A22", roughness: 0.30, metalness: 0.0}
   ball:           {color: "#FFFFFF", roughness: 0.55, metalness: 0.0, map: ball}
   spring_metal:   {color: "#C8C8C8", roughness: 0.28, metalness: 1.0}
+  servo_grey:     {color: "#3A3B40", roughness: 0.45, metalness: 0.0}
   slot_dark:      {color: "#050505", roughness: 0.9, metalness: 0.0}

@@ -11,9 +11,13 @@ class RedLaneShot:
     gravity = 9.81
     press_s = 0.30  # visual wind-up only, independent of webcam-triggered release
 
-    def __init__(self, product):
+    def __init__(self, product, drive=None):
         self.product = product
+        self.drive = drive
         self.hoop = h = product.hoops["red"]
+        # Flight and the ball node use product coordinates. Apply the riser
+        # translation exactly once for world-space overlays and camera projection.
+        self.world_offset = h.lane_matrix[:3, 3]
         self.neutral_rim = h.carriage_origin + h.rim_center_c
         self.ball_radius = product.params["balls"]["diameter"] / 2
         self.clearance = h.rim_inner_radius - self.ball_radius
@@ -25,17 +29,31 @@ class RedLaneShot:
         turn = product.part("launcher_turntable_red").matrix[:3, :3]
         self.seat = turn.T @ (product.cup_centers["red"] - self.axis)
         launcher = product.params["launcher"]
+        self._update_stroke()
+        self.configure(drive.state.yaw_deg if drive else launcher["yaw_deg"], cfg["energy_scale"])
+        self.reset()
+
+    def _update_stroke(self):
+        launcher = self.product.params["launcher"]
         arm = launcher["arm"]
         dx = arm["tab_end_x"] - launcher["hinge"]["x"]
         dz = arm["tab_top_z"] - launcher["hinge"]["z"]
         # Rotate the rigid lever until the tab has fallen by the estimated travel.
-        if not 0 < arm["max_drop"] < dz + math.hypot(dx, dz):
+        drop = self.drive.peak_m if self.drive and self.drive.usable else arm["max_drop"]
+        if not 0 < drop < dz + math.hypot(dx, dz):
             raise ValueError("Tab travel is outside the rigid lever range")
-        self.press_angle = math.atan2(dz, dx) - math.asin((dz - arm["max_drop"]) / math.hypot(dx, dz))
+        self.drop = drop
+        self.press_angle = math.atan2(dz, dx) - math.asin((dz - drop) / math.hypot(dx, dz))
         radius = np.linalg.norm(self.seat - self.hinge)
         self.stroke = radius * self.press_angle
-        self.configure(launcher["yaw_deg"], cfg["energy_scale"])
-        self.reset()
+
+    @property
+    def forecast_s(self):
+        """Time from command to descending rim crossing, including the cam press."""
+        delay = self.drive.release_delay_s if self.drive else 0
+        if delay is None or self.flight_s is None:
+            return None
+        return delay + self.flight_s
 
     def swivel_distances(self, offset):
         """Along-lane and horizontal straight-line distances to the rim center, in metres."""
@@ -48,6 +66,13 @@ class RedLaneShot:
             raise ValueError("Yaw is outside the turntable stops")
         if not math.isfinite(energy_scale) or energy_scale <= 0:
             raise ValueError("Energy scale must be positive and finite")
+        if self.drive:
+            self.drive.aim(yaw_deg)
+            yaw_deg = self.drive.state.yaw_deg
+        self._update_path(yaw_deg, energy_scale)
+        self.fired_at = self.pressed_at = None
+
+    def _update_path(self, yaw_deg, energy_scale):
         self.yaw_deg, self.energy_scale = yaw_deg, energy_scale
         self.rotation = Rz(math.radians(yaw_deg))[:3, :3]
         self.cup = self.seated_position(0)
@@ -71,8 +96,26 @@ class RedLaneShot:
         gap = height - self.ball_radius * math.hypot(1, slope)
         vz = self.velocity[2] - slope * self.velocity[0]
         self.floor_s = (vz + math.sqrt(vz**2 + 2 * self.gravity * gap)) / self.gravity
-        self.fired_at = self.pressed_at = None
         self.end_s = self.floor_s
+
+    def sync_drive(self, t, dt=0.0):
+        """Track the seated ball until release, then freeze its flight direction."""
+        drive = self.drive
+        if not drive or self.phase(t) not in ("loaded", "pressing"):
+            return
+        if self.phase(t) == "loaded":
+            self.fired_at = self.pressed_at = None
+            # A program may also start the motor directly through drive.fire().
+            if drive.state.phase == "pressing" and drive.release_delay_s is not None:
+                self._schedule(t, drive.release_delay_s)
+        if self.fired_at is not None:
+            dt = min(dt, max(0, self.fired_at - t))
+        yaw = drive.yaw_after(dt)
+        changed = drive.usable and self.drop != drive.peak_m
+        if changed:
+            self._update_stroke()
+        if changed or self.yaw_deg != yaw:
+            self._update_path(yaw, self.energy_scale)
 
     def seated_position(self, angle):
         local = self.hinge + Ry(angle)[:3, :3] @ (self.seat - self.hinge)
@@ -125,6 +168,8 @@ class RedLaneShot:
         return "in flight" if t < self.fired_at + self.end_s else "reloading"
 
     def lever_angle(self, t):
+        if self.drive:
+            return math.radians(self.drive.state.lever_deg)
         if self.pressed_at is None or not self.pressed_at < t < self.fired_at:
             return 0.0
         # Slow press, then a constant-acceleration approximation up to separation.
@@ -136,7 +181,7 @@ class RedLaneShot:
 
     def position(self, t, hoop_offset=0.0):
         phase = self.phase(t)
-        if phase == "pressing":
+        if phase == "pressing" or (self.drive and phase == "loaded"):
             return self.seated_position(self.lever_angle(t))
         if phase != "in flight":
             return self.cup if phase == "loaded" else None
@@ -151,12 +196,21 @@ class RedLaneShot:
     def release(self, t, *, wind_up=False):
         if self.phase(t) != "loaded":
             return False
-        self.pressed_at = t if wind_up else None
-        self.fired_at = t + (self.press_s + 2 * self.stroke / self.speed if wind_up else 0)
+        if self.drive:
+            delay = self.drive.release_delay_s
+            if delay is None or not self.drive.fire():
+                return False
+        else:
+            delay = self.press_s + 2 * self.stroke / self.speed if wind_up else 0
+        self._schedule(t, delay)
+        return True
+
+    def _schedule(self, t, delay):
+        self.pressed_at = t if delay else None
+        self.fired_at = t + delay
         self.attempts += 1
         self.last_result = self.contact = None
         self.end_s = self.floor_s
-        return True
 
     def _contact(self, p, offset):
         """Sphere against the moving annular band and a box around the board."""
@@ -205,6 +259,10 @@ class RedLaneShot:
         """Decide from this frame's observations, a forecast and fixed cup calibration."""
         if self.crossing is None:
             return False, "Below rim height"
+        if self.forecast_s is None:
+            return False, "Check the cam pose and travel"
+        if self.drive and self.drive.yaw_target != self.yaw_deg:
+            return False, "Waiting for yaw to settle"
         if abs(self.crossing[0] - self.neutral_rim[0]) > self.clearance:
             return False, "Shot falls outside rim depth"
         ball, hoop, pred = state["ball"], state["hoop"], state["prediction"]
@@ -212,10 +270,11 @@ class RedLaneShot:
             return False, "Waiting for the ball in the cup"
         if not hoop or not hoop["observed"] or not hoop["velocity_ready"] or not pred:
             return False, "Waiting for a hoop forecast"
-        if not np.isclose(pred["target_t_s"], state["t_s"] + self.flight_s):
+        if not np.isclose(pred["target_t_s"], state["t_s"] + self.forecast_s):
             return False, "Waiting for a forecast at rim-crossing time"
-        uv, depths = camera.project([self.cup, self.crossing,
-                                     self.crossing + [0, self.clearance / 2, 0]])
+        points = np.array([self.position(state["t_s"]), self.crossing,
+                           self.crossing + [0, self.clearance / 2, 0]])
+        uv, depths = camera.project(points + self.world_offset)
         if np.any(depths <= camera.near):
             return False, "Check the webcam pose"
         m = ball["measurement"]

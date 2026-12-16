@@ -30,6 +30,9 @@ the GPU, and runs both test suites. Use this environment for the
 ./launch.sh viewer --masks  # start tracking and open the two detector masks
 ./launch.sh viewer --auto-shoot --masks  # time red-lane shots from the webcam
 ./launch.sh viewer --stream # stream webcam frames to a separate vision process
+./launch.sh mechanism       # inspect the printed servo rig
+./launch.sh mechanism --practice  # launch with the rig and a stationary hoop
+./launch.sh check-shot --mechanism  # include the fitted cam delay
 ./launch.sh webcam          # OpenCV window showing the simulated webcam
 ./launch.sh server          # headless webcam streamed over shared memory
 ./launch.sh dataset         # generate a labelled dataset
@@ -94,9 +97,9 @@ Both modes check the moving rim band and a box around the backboard at
 intervals of at most 0.5 ms during flight. A clean pass requires the entire
 ball to clear the band. A contact ends the attempt. After a clean pass the
 simulation guides the ball toward the net outlet and reloads automatically.
-Bounces, spin, air drag, net deformation and servo delay are unmodeled.
-The manual press animation is illustrative. Automatic mode releases
-immediately on a qualifying forecast.
+Bounces, spin, air drag and net deformation are unmodeled. Without the rig,
+the manual press is illustrative and automatic mode releases immediately.
+With the rig, both modes wait until the simulated cam releases the lever.
 
 ### Viewer controls
 
@@ -104,7 +107,7 @@ immediately on a qualifying forecast.
 |---|---|
 | Left drag / right drag / scroll | Orbit / pan / zoom |
 | W A S D, Q E (Shift = faster) | Fly the view camera |
-| 1–7, R, V | Preset views, reset view, jump to the webcam's viewpoint |
+| 1–9, R, V | Preset views, reset view, jump to the webcam's viewpoint |
 | L | Press and launch in manual mode |
 | Space, `.` | Pause/resume, single step |
 | F, G, H | Toggle webcam frustum, label overlay, GUI |
@@ -196,6 +199,81 @@ Other modes:
 - `manual`
 
 Motion is a function of time, so it doesn't depend on frame rate.
+
+## Servo launcher drive
+
+Run `./launch.sh mechanism --practice` for a stationary red hoop, or
+`./launch.sh mechanism` for the moving hoop. Press **L** for one shot.
+Use **2** for the front, **7** for flight, **8** for the drive and **9**
+for a close side view. **H** hides the interface. The servo panel lets
+you inspect the cam, nose and mount. Disable **Manual shots** to cycle
+the mechanism by itself. The rig is optional, so `./launch.sh viewer --practice`
+still gives the hand-pressed reference without risers.
+
+| Model quantity | Hand-pressed reference | Fitted red rig |
+|---|---:|---:|
+| Swivel to rim along lane | 230 mm | 230 mm |
+| Rim above table | 170 mm | 215 mm |
+| Ball center at release above table | 64.7 mm | 106.3 mm |
+| Release to descending rim height | 361.9 ms | 359.6 ms |
+| Estimated mean force on a 3 g ball | 0.835 N | 0.937 N |
+
+The fitted assembly lifts the game by 45 mm. The measured court, tower,
+rim and swivel positions are shared. The fitted deck, pod, lever and tab
+heights come from the CAD export in `assets/mechanism/mechanism.json` so
+the surfaces match the cam tables. This puts the ball center about 3.4 mm
+lower relative to the rim than in the hand-pressed reference. The default
+S12 cam travels from −59° to release at −7° at 150°/s. The resulting
+346.7 ms delay plus 359.6 ms in flight gives **706.2 ms from command
+to rim height**. The yaw at separation sets the flight direction.
+
+The same release velocity is assumed for both configurations. The fitted
+force estimate uses the modeled 11.0 mm tab travel and 7.87 mm ball path.
+The cam tables describe rigid motion. They cannot establish how flex or
+servo torque changes velocity. Neither timing nor force has been measured
+on the physical rig.
+
+```python
+from simulation.sim import Simulation
+
+sim = Simulation(with_renderer=False, overrides={"product": {"mechanism": {"enabled": True}}})
+sim.set_manual_position(0)
+sim.set_shooting(True)
+sim.shot.release(sim.t)
+sim.step(1)
+print(sim.shot.last_result, sim.launchers["red"].state.shots)
+```
+
+The printed mount settings in `configs/product.yaml` select fitted sides,
+nose, servo rates, slot positions and spacer thickness. The cam tables
+sample the horizontal and vertical slots on a 1 mm grid. Settings with
+excess travel or no release block a simulated ball launch. Run
+`.venv/bin/python scripts/check_mechanism.py` to check the configured
+setup, CAD nominal pose, nose variants and slot extremes. The script
+reports unusable settings separately from interference in usable ones.
+
+### Yaw marker and webcam placement
+
+The drive carries an ArUco marker (`DICT_4X4_50`, id 7, 40 mm with a 7 mm quiet zone) on a deck
+bolted to the firing gantry, tilted 35° toward the player. It turns with the launcher, so the
+webcam can measure yaw. In the semantic render it is `aruco_marker` (30) and its quiet zone is
+`aruco_quiet` (31). Its pose in the launcher frame is in `assets/mechanism/mechanism.json` → `marker`.
+
+The fitted assembly uses the oblique `mechanism_pose` in `configs/camera.yaml`
+so the raised marker deck leaves the loaded ball visible near zero yaw.
+The red player view remains available with **2**. Camera overrides take
+precedence. Use `./launch.sh mechanism --auto-shoot` for the simulator's
+existing 1280×720 tracking pipeline with the cam delay included. Its
+cup window is calibrated for the centered launcher. The marker yaw study
+is separate from the automatic controller. A moving hoop can change
+direction during the longer forecast, so a release can still miss.
+
+| Script | What it does | Output |
+|---|---|---|
+| `scripts/camera_study.py` | study, marker size/tilt comparison, annotated views | `outputs/camera_study/` |
+| `scripts/camera_overview.py` | where the camera sits | `outputs/camera_study/placement_overview.png` |
+| `scripts/marker_yaw_check.py` | compares three marker-based yaw estimates with ground truth | `outputs/marker_yaw/` |
+| `scripts/make_marker_pdf.py` | printable marker | `../fabrication/marker/` |
 
 ## Datasets and evaluation
 

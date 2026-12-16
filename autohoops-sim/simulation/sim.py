@@ -15,6 +15,7 @@ from .product import geometry as G
 from .environment import build_environment
 from .motion import HoopMotion
 from .shooting import RedLaneShot
+from .mechanism import LauncherMechanism
 
 SIDES = ("red", "blue")
 
@@ -44,6 +45,9 @@ class Simulation:
             self.renderer = SimRenderer(self.product, self.env, self.quality)
 
         self._init_motion()
+        mc = self.product_cfg.get("mechanism") or {}
+        self.launchers = {s: LauncherMechanism(self.product.mechanism, mc)
+                          for s in SIDES if self.product.mechanism and s in mc["sides"]}
         self.t = 0.0
         self.motion_t = 0.0
         self.paused = False
@@ -140,24 +144,31 @@ class Simulation:
         if enabled:
             if not self.product_cfg["balls"]["placed_on_court"] or not self.product_cfg["balls"]["count"]:
                 raise ValueError("Shooting requires a red-lane ball")
-            self.shot = RedLaneShot(self.product)
+            self.shot = RedLaneShot(self.product, self.launchers.get("red"))
         else:
             self.shot = None
             if self.renderer is not None:
                 self.renderer.set_ball_position(self.product.part("ball_00").matrix[:3, 3])
                 self.renderer.set_launcher_pose("red", self.product_cfg["launcher"]["yaw_deg"], 0)
+        if self.renderer is not None:
+            self.renderer.set_visible("ball_cup_red", not enabled)
         self.apply()
 
     def apply(self, exposure_offset=0.0):
         """Pose the scene at the frame time or at a sample within its exposure."""
+        if self.shot is not None:
+            self.shot.sync_drive(self.t)
         if self.renderer is None:
             return
         mt = self.motion_t + (exposure_offset if self.motor_on else 0.0)
         for side in SIDES:
             self.renderer.set_hoop_offset(side, self.hoop_offset(side, mt))
+            if side in self.launchers:
+                self.renderer.set_launcher_state(side, self.launchers[side].state)
         if self.shot is not None:
             t = self.t + exposure_offset
-            self.renderer.set_launcher_pose("red", self.shot.yaw_deg, self.shot.lever_angle(t))
+            if not self.shot.drive:
+                self.renderer.set_launcher_pose("red", self.shot.yaw_deg, self.shot.lever_angle(t))
             self.renderer.set_ball_position(self.shot.position(t, self.hoop_offset("red", mt)))
 
     def step(self, dt: float):
@@ -165,12 +176,15 @@ class Simulation:
         if self.paused:
             return
         if self.shot is not None:
+            self.shot.sync_drive(self.t, dt)
             def offset_at(t):
                 return self.hoop_offset("red", self.motion_t + (t - self.t if self.motor_on else 0))
             self.shot.advance(self.t, self.t + dt, offset_at)
         self.t += dt
         if self.motor_on:
             self.motion_t += dt
+        for m in self.launchers.values():
+            m.step(dt)
         self.frame += 1
         self.apply()
 
@@ -185,6 +199,9 @@ class Simulation:
         """Jump to simulation time t (deterministic: motor assumed running since t=0)."""
         self.t = float(t)
         self.motion_t = float(t)
+        for m in self.launchers.values():
+            if m.state.phase != "parked":
+                m.reset()
         if self.shot is not None:
             self.shot.reset()
         self.apply()
@@ -211,6 +228,8 @@ class Simulation:
         if self.shot is not None:
             self.shot.reset()
         self.motor_on = bool(self.motion_cfg.get("autostart", True))
+        for m in self.launchers.values():
+            m.reset()
         self.apply()
 
     # ------------------------------------------------------------- environment
@@ -228,4 +247,5 @@ class Simulation:
     def snapshot_state(self) -> dict:
         return {"t": self.t, "motion_t": self.motion_t, "frame": self.frame, "paused": self.paused,
                 "motor_on": self.motor_on, "mode": self.motion.mode, "coupling": self.coupling,
-                "offsets_m": {s: self.hoop_offset(s) for s in SIDES}}
+                "offsets_m": {s: self.hoop_offset(s) for s in SIDES},
+                "launchers": {s: vars(m.state).copy() for s, m in self.launchers.items()}}

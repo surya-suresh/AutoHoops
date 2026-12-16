@@ -34,6 +34,11 @@ def report(shot, offset, data):
     load = shot.ball_load()
     unit = " per gram" if load["per_gram"] else f" for {load['mass_g']:g} g (assumed)"
     print("Red lane   |   all heights from the original support surface")
+    if shot.drive:
+        print(f"Rig {shot.drive.nose}   |   riser {1000*shot.world_offset[2]:.0f} mm"
+              f"   |   cam delay {1000*shot.fired_at:.1f} ms")
+        if shot.flight_s is not None:
+            print(f"Command to descending rim height {1000*(shot.fired_at + shot.flight_s):.1f} ms")
     depth, planar = shot.swivel_distances(offset)
     run, _, rise = (shot.cup - shot.neutral_rim) * [1000, 1000, -1000]
     print(f"Swivel to rim center   |   {depth*1000:.1f} mm along lane   |   {planar*1000:.1f} mm"
@@ -93,7 +98,7 @@ def plot(shot, offset, data, path):
         return ((shot.axis[0] - p[0]) * 1000, p[2] * 1000)
     x, z = side(shot.neutral_rim)
     ax.set_aspect("equal")
-    ax.set(xlabel="Distance from swivel toward hoop (mm)", ylabel="Height above table (mm)")
+    ax.set(xlabel="Distance from swivel toward hoop (mm)", ylabel="Height above original support plane (mm)")
     ax.axvline(0, color=muted, linestyle=":", lw=1.1)
     ax.vlines(x, 0, z, color=muted, linestyle=":", lw=1.1)
     ax.annotate("", xy=(x, 22), xytext=(0, 22), arrowprops=dict(arrowstyle="<->", color=teal))
@@ -136,6 +141,7 @@ def plot(shot, offset, data, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mechanism", action="store_true", help="fit the rev 3.3 rig and include cam delay")
     parser.add_argument("--mass-g", type=float, help="override the configured mass of one ball in grams")
     parser.add_argument("--tab-drop-mm", type=float, help="rigid tab stroke before extra flex")
     parser.add_argument("--yaw-deg", type=float, default=0)
@@ -148,6 +154,8 @@ def main():
     power.add_argument("--force-n", type=float, help="mean tangential contact force at the ball, in N")
     args = parser.parse_args()
     cfg = {}
+    if args.mechanism:
+        cfg["mechanism"] = {"enabled": True}
     data = np.array(list(observations()))
     if args.clip_median:
         vx, vz = np.median(data[:, 2:], axis=0)
@@ -160,13 +168,20 @@ def main():
         sim = Simulation(with_renderer=False, overrides={"product": cfg})
         sim.set_shooting(True)
         shot = sim.shot
+        if shot.drive:
+            if args.tab_drop_mm is not None:
+                parser.error("The fitted cam determines tab travel. Omit --tab-drop-mm.")
+            if abs(args.yaw_deg) > shot.drive.yaw_limit:
+                parser.error("Requested yaw exceeds the servo range.")
+            shot.drive.pose(yaw=args.yaw_deg)
         sim.set_manual_position(args.offset_mm / 1000)
         scale = shot.energy_scale if args.energy is None else args.energy
         if args.force_n is not None:
             scale = shot.energy_from_force(args.force_n)
         shot.configure(args.yaw_deg, scale)
-        shot.release(0)
-        sim.step(shot.floor_s + 0.001)
+        if not shot.release(0):
+            parser.error("The configured cam pose and travel cannot release the lever.")
+        sim.step(shot.fired_at + shot.floor_s + 0.001)
         report(shot, sim.hoop_offset("red"), data)
         if args.plot:
             plot(shot, sim.hoop_offset("red"), data, args.plot)

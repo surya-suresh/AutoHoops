@@ -14,6 +14,7 @@ import yaml
 
 from . import geometry as G
 from .geometry import MeshData, T, Rx, Ry, Rz
+from .mechanism import add_mechanism, add_risers, load_mechanism
 
 
 @dataclass
@@ -32,7 +33,7 @@ class Part:
 class HoopInfo:
     side: str
     group: str                      # carriage group node name
-    lane_matrix: np.ndarray         # lane frame -> product frame
+    lane_matrix: np.ndarray         # lane frame -> world (includes the mechanism's lift)
     carriage_origin: np.ndarray     # carriage origin in lane frame at s=0
     rim_center_c: np.ndarray        # rim centre (top plane) in carriage frame
     rim_inner_radius: float
@@ -51,6 +52,7 @@ class ProductModel:
     hoops: dict[str, HoopInfo] = field(default_factory=dict)
     cup_centers: dict[str, np.ndarray] = field(default_factory=dict)
     textures: dict[str, Path] = field(default_factory=dict)
+    mechanism: dict | None = None   # loaded mechanism.json when the servos are fitted
 
     def add(self, *a, **k):
         p = Part(*a, **k)
@@ -80,15 +82,32 @@ def build_product(params: dict, texture_dir: Path | None = None) -> ProductModel
     x_face = th
     x_end = L / 2
 
-    M.add("product", None, np.eye(4))
+    mech = P.get("mechanism") or {}
+    mech = load_mechanism() if mech.get("enabled") else None
+    if mech:
+        # The exported cam tables describe one specific deck and tab profile.
+        # Keep the measured court and rim, and use the matching contact surfaces.
+        game = mech["game"]
+        P["base"]["rim_height"] = game["deck_z"]
+        P["launcher"]["pod_top_z"] = game["pod_top_z"]
+        arm = P["launcher"]["arm"]
+        arm.update(start_z=game["arm_start_z"], tip_z=game["arm_tip_z"],
+                   tab_top_z=game["tab_top_z"], tab_lip_z=game["tab_lip_z"])
+    lift = T(0, 0, mech["raise_m"]) if mech else np.eye(4)
+    M.mechanism = mech
+    M.add("product", None, lift)
     _build_tower(M, P, x_face)
     for side, rot in (("red", 0.0), ("blue", np.pi)):
         lane = f"lane_{side}"
         M.add(lane, "product", Rz(rot), semantic="product")
         _build_lane(M, P, side, lane, x_face, x_end, W)
         _build_side_nets(M, P, side, lane, x_face, x_end, W)
-        _build_hoop(M, P, side, lane, x_face, Rz(rot))
+        _build_hoop(M, P, side, lane, x_face, lift @ Rz(rot))
         _build_launcher(M, P, side, lane, x_end)
+        if mech and side in P["mechanism"]["sides"]:
+            add_mechanism(M, mech, side)
+    if mech:
+        add_risers(M, mech, P)
     _build_balls(M, P, x_face, x_end)
 
     if texture_dir is not None:
@@ -560,6 +579,8 @@ def _build_launcher(M, P, side, lane, x_end):
     ball = np.array([cx - hx, 0, z0 + m * (cx - x0) + seat - hz, 1])
     pose = M.part(lane).matrix @ M.part(g).matrix @ M.part(tg).matrix @ H
     M.cup_centers[side] = (pose @ ball)[:3]
+    if side in (P["balls"].get("in_cup") or []):
+        M.add(f"ball_cup_{side}", lg, T(*ball[:3]), G.uv_sphere(r, 40, 20), "ball", semantic="ball")
     # torsion spring coil beside the hinge (its wire legs are not modelled)
     q = np.linspace(0, 7 * 2 * np.pi, 360)
     helix = np.stack([0.0029 * np.cos(q), np.linspace(-0.006, 0.006, len(q)), 0.0029 * np.sin(q)], 1)

@@ -32,9 +32,6 @@ class SimulatedCamera:
                  quality: str | None = None, seed: int | None = None, ground_truth: bool | dict = True,
                  color: str = "bgr", overrides: dict | None = None, start_time: float = 0.0,
                  simulation_kwargs: dict | None = None):
-        self.cfg = deep_update(load_yaml(config), overrides)
-        if seed is not None:
-            self.cfg.setdefault("sensor", {}).setdefault("noise", {})["seed"] = int(seed)
         if sim is None:
             from .sim import Simulation
             sim = Simulation(quality=quality, seed=seed, **(simulation_kwargs or {}))
@@ -42,6 +39,13 @@ class SimulatedCamera:
         else:
             self._owns_sim = False
         self.sim = sim
+        self.cfg = load_yaml(config)
+        rig_pose = self.cfg.pop("mechanism_pose", None)
+        if sim.launchers and rig_pose:
+            self.cfg["pose"] = rig_pose
+        deep_update(self.cfg, overrides)
+        if seed is not None:
+            self.cfg.setdefault("sensor", {}).setdefault("noise", {})["seed"] = int(seed)
         self.mode = mode
         self.color = color
         self.model = CameraModel.from_config(self.cfg)

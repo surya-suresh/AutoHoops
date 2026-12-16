@@ -23,14 +23,25 @@ distortion:                # OpenCV model (k1, k2, p1, p2, k3)
 clip: {near: 0.02, far: 20.0}
 
 pose:
-  # Default: on the red player's side, framing the hoop sweep and the balls
-  # in the return gully beside the launcher.
-  mode: look_at            # look_at | ypr | relative
+  mode: look_at
   position: [0.72, 0.0, 0.20]
   target: [0.075, 0.0, 0.15]
   roll_deg: 0.0
+
+# Elevated view for the raised game and moving marker deck.
+mechanism_pose:
+  mode: look_at
+  position: [0.59, -0.18, 0.49]
+  target: [0.225, 0.0, 0.195]
+  roll_deg: 0.0
   # mode: ypr       -> position, yaw_deg, pitch_deg, roll_deg
   # mode: relative  -> target, distance, bearing_deg, height_above_table, lateral_offset, roll_deg
+
+# Pixel windows for the raised 1280x720 view. The marker deck occludes the
+# loaded ball from a straight-on webcam. The inspection camera is independent.
+mechanism_tracking:
+  hoop: {roi: [420, 154, 235, 140], offset_px: [-1, -14]}
+  ball: {roi: [690, 565, 80, 66], hsv_low: [10, 140, 100], min_area: 740, max_area: 2200, min_circularity: 0.62}
 
 sensor:                    # webcam image formation (applied in linear light)
   exposure_ev: -0.6        # +1 EV doubles brightness (-0.6 keeps the light walls just below clipping)
