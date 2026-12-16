@@ -1,0 +1,1057 @@
+{
+ "generated_by": "fabrication/cad/export_sim.py from fabrication/parameters.json - do not edit",
+ "units": "metres, degrees",
+ "frame": "origin on the yaw axis at the skirt foot, +x toward the player, +z up",
+ "raise_m": 0.045,
+ "shaft": [
+  0.0704,
+  0.0,
+  0.0636
+ ],
+ "pivot": [
+  -0.0085,
+  0.0,
+  0.014
+ ],
+ "yaw_limit_deg": 30.0,
+ "yaw_hard_stop_deg": 35.55,
+ "cam": {
+  "park_before_contact_deg": 12.0,
+  "overtravel_deg": 8.0,
+  "noses": [
+   "S12",
+   "M15",
+   "L18"
+  ],
+  "default_nose": "S12",
+  "max_travel_mm": 12.4
+ },
+ "adjust": {
+  "nominal": {
+   "fx": 0.0,
+   "fy": 0.0,
+   "fz": 0.0,
+   "yx": 0.0,
+   "yy": 0.0,
+   "beam_spacer": 2.0
+  },
+  "ranges": {
+   "fx": [
+    -5.0,
+    8.0
+   ],
+   "fy": [
+    -3.5,
+    3.5
+   ],
+   "fz": [
+    -4.0,
+    8.0
+   ],
+   "yx": [
+    -8.0,
+    8.0
+   ],
+   "yy": [
+    -6.0,
+    6.0
+   ],
+   "beam_spacer": [
+    1.0,
+    3.0
+   ]
+  },
+  "note": "fx/fy/fz move the firing servo (+x toward the player, +z up); yx/yy move the yaw servo in its frame (drawn as the frame moving the other way); beam_spacer in mm (more = lower)",
+  "bar_h_m": 0.01
+ },
+ "arm": {
+  "tab_r": 0.094568,
+  "tab_x": 0.0928,
+  "tab_z": 0.0182
+ },
+ "game": {
+  "deck_z": 0.0209,
+  "cup_floor_z": 0.0123,
+  "pod_outer_radius": 0.0449,
+  "pod_inner_radius": 0.0332,
+  "pod_top_z": 0.0299,
+  "turntable_radius": 0.0306,
+  "court_edge_x": -0.0479,
+  "foot_outline": [
+   [
+    -0.057,
+    0.0755
+   ],
+   [
+    -0.02,
+    0.0725
+   ],
+   [
+    0.015,
+    0.0675
+   ],
+   [
+    0.038,
+    0.053
+   ],
+   [
+    0.048,
+    0.038
+   ],
+   [
+    0.053,
+    0.02
+   ],
+   [
+    0.0545,
+    0.0
+   ]
+  ],
+  "hinge_x": -0.0369,
+  "hinge_z": 0.0174,
+  "arm_half_w": 0.0183,
+  "arm_start_x": -0.0333,
+  "arm_start_z": 0.0274,
+  "arm_tip_x": 0.0454,
+  "arm_tip_z": 0.0385,
+  "cup_x": 0.0258,
+  "cup_r": 0.0116,
+  "tab_half_w": 0.0068,
+  "tab_end_x": 0.0559,
+  "tab_top_z": 0.0356,
+  "tab_lip_z": 0.0289,
+  "hook_outer_r": 0.0313,
+  "hook_inner_r": 0.0277,
+  "hook_protrusion": 0.003,
+  "hook_half_angle_deg": 12.55,
+  "slot_half_angle_deg": 48.1
+ },
+ "marker": {
+  "dictionary": "DICT_4X4_50",
+  "id": 7,
+  "size_m": 0.04,
+  "quiet_m": 0.007,
+  "tilt_deg": 35.0,
+  "adjuster": "gantry",
+  "center": [
+   0.0704,
+   0.02,
+   0.142844
+  ],
+  "normal": [
+   0.573576,
+   0.0,
+   0.819152
+  ],
+  "u_up": [
+   -0.819152,
+   0.0,
+   0.573576
+  ],
+  "v_right": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "corners": [
+   [
+    0.054017,
+    0.0,
+    0.154316
+   ],
+   [
+    0.054017,
+    0.04,
+    0.154316
+   ],
+   [
+    0.086783,
+    0.04,
+    0.131372
+   ],
+   [
+    0.086783,
+    0.0,
+    0.131372
+   ]
+  ],
+  "note": "corners in OpenCV order (top-left, top-right, bottom-right, bottom-left as seen from the camera); frame: origin on the yaw axis at the skirt foot, +x toward the player, +z up; fx/fy at nominal"
+ },
+ "fasteners": [
+  {
+   "id": "A1",
+   "name": "cam nose pivot",
+   "screw": "M3x25",
+   "adjuster": "cradle"
+  },
+  {
+   "id": "M1",
+   "name": "firing horn centre screw",
+   "screw": "M3x8",
+   "adjuster": "cradle"
+  },
+  {
+   "id": "N1",
+   "name": "yaw horn arm screw",
+   "screw": "M3x6",
+   "adjuster": "yawservo"
+  },
+  {
+   "id": "B1",
+   "name": "firing servo ears",
+   "screw": "M3x16",
+   "adjuster": "cradle"
+  },
+  {
+   "id": "B2",
+   "name": "firing servo ears",
+   "screw": "M3x16",
+   "adjuster": "cradle"
+  },
+  {
+   "id": "B3",
+   "name": "firing servo ears",
+   "screw": "M3x16",
+   "adjuster": "cradle"
+  },
+  {
+   "id": "B4",
+   "name": "firing servo ears",
+   "screw": "M3x16",
+   "adjuster": "cradle"
+  },
+  {
+   "id": "C1",
+   "name": "cradle to gantry",
+   "screw": "M3x20",
+   "adjuster": "gantry"
+  },
+  {
+   "id": "C2",
+   "name": "cradle to gantry",
+   "screw": "M3x20",
+   "adjuster": "gantry"
+  },
+  {
+   "id": "C3",
+   "name": "cradle to gantry",
+   "screw": "M3x20",
+   "adjuster": "gantry"
+  },
+  {
+   "id": "C4",
+   "name": "cradle to gantry",
+   "screw": "M3x20",
+   "adjuster": "gantry"
+  },
+  {
+   "id": "D1",
+   "name": "gantry to rails",
+   "screw": "M3x16",
+   "adjuster": "railscrew"
+  },
+  {
+   "id": "D2",
+   "name": "gantry to rails",
+   "screw": "M3x16",
+   "adjuster": "railscrew"
+  },
+  {
+   "id": "D3",
+   "name": "gantry to rails",
+   "screw": "M3x16",
+   "adjuster": "railscrew"
+  },
+  {
+   "id": "K1",
+   "name": "marker deck",
+   "screw": "M3x8",
+   "adjuster": "gantry"
+  },
+  {
+   "id": "K2",
+   "name": "marker deck",
+   "screw": "M3x8",
+   "adjuster": "gantry"
+  },
+  {
+   "id": "E1",
+   "name": "hinge strap",
+   "screw": "M3x16",
+   "adjuster": "fixed"
+  },
+  {
+   "id": "E2",
+   "name": "hinge strap",
+   "screw": "M3x16",
+   "adjuster": "fixed"
+  },
+  {
+   "id": "F1",
+   "name": "yaw servo ears",
+   "screw": "M3x20",
+   "adjuster": "yawservo"
+  },
+  {
+   "id": "F2",
+   "name": "yaw servo ears",
+   "screw": "M3x20",
+   "adjuster": "yawservo"
+  },
+  {
+   "id": "F3",
+   "name": "yaw servo ears",
+   "screw": "M3x20",
+   "adjuster": "yawservo"
+  },
+  {
+   "id": "F4",
+   "name": "yaw servo ears",
+   "screw": "M3x20",
+   "adjuster": "yawservo"
+  },
+  {
+   "id": "G1",
+   "name": "beam to portal",
+   "screw": "M3x20",
+   "adjuster": "beam"
+  },
+  {
+   "id": "G2",
+   "name": "beam to portal",
+   "screw": "M3x20",
+   "adjuster": "beam"
+  },
+  {
+   "id": "G3",
+   "name": "beam to portal",
+   "screw": "M3x20",
+   "adjuster": "beam"
+  },
+  {
+   "id": "G4",
+   "name": "beam to portal",
+   "screw": "M3x20",
+   "adjuster": "beam"
+  },
+  {
+   "id": "H1",
+   "name": "skirt stops",
+   "screw": "M3x20",
+   "adjuster": "stop"
+  },
+  {
+   "id": "H2",
+   "name": "skirt stops",
+   "screw": "M3x20",
+   "adjuster": "stop"
+  },
+  {
+   "id": "H3",
+   "name": "skirt stops",
+   "screw": "M3x20",
+   "adjuster": "stop"
+  },
+  {
+   "id": "H4",
+   "name": "skirt stops",
+   "screw": "M3x20",
+   "adjuster": "stop"
+  }
+ ],
+ "parts": [
+  {
+   "name": "rail_L",
+   "group": "yaw",
+   "adjuster": "fixed",
+   "color": [
+    0.95,
+    0.48,
+    0.1
+   ],
+   "printed": true
+  },
+  {
+   "name": "rail_R",
+   "group": "yaw",
+   "adjuster": "fixed",
+   "color": [
+    0.95,
+    0.48,
+    0.1
+   ],
+   "printed": true
+  },
+  {
+   "name": "strap_spacer_L",
+   "group": "yaw",
+   "adjuster": "fixed",
+   "color": [
+    0.5,
+    0.33,
+    0.75
+   ],
+   "printed": true
+  },
+  {
+   "name": "strap_spacer_R",
+   "group": "yaw",
+   "adjuster": "fixed",
+   "color": [
+    0.5,
+    0.33,
+    0.75
+   ],
+   "printed": true
+  },
+  {
+   "name": "hinge_strap",
+   "group": "yaw",
+   "adjuster": "fixed",
+   "color": [
+    0.96,
+    0.76,
+    0.15
+   ],
+   "printed": true
+  },
+  {
+   "name": "gantry",
+   "group": "yaw",
+   "adjuster": "gantry",
+   "color": [
+    0.1,
+    0.6,
+    0.62
+   ],
+   "printed": true
+  },
+  {
+   "name": "cradle",
+   "group": "yaw",
+   "adjuster": "cradle",
+   "color": [
+    0.96,
+    0.76,
+    0.15
+   ],
+   "printed": true
+  },
+  {
+   "name": "marker_deck",
+   "group": "yaw",
+   "adjuster": "gantry",
+   "color": [
+    0.93,
+    0.93,
+    0.9
+   ],
+   "printed": true
+  },
+  {
+   "name": "firing_servo",
+   "group": "yaw",
+   "adjuster": "cradle",
+   "color": [
+    0.42,
+    0.43,
+    0.48
+   ],
+   "printed": false
+  },
+  {
+   "name": "firing_horn",
+   "group": "cam",
+   "adjuster": "cradle",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "cam_carrier",
+   "group": "cam",
+   "adjuster": "cradle",
+   "color": [
+    0.2,
+    0.65,
+    0.35
+   ],
+   "printed": true
+  },
+  {
+   "name": "cam_nose",
+   "group": "nose",
+   "adjuster": "cradle",
+   "color": [
+    0.82,
+    0.18,
+    0.18
+   ],
+   "printed": true
+  },
+  {
+   "name": "nose_keeper",
+   "group": "cam",
+   "adjuster": "cradle",
+   "color": [
+    0.5,
+    0.33,
+    0.75
+   ],
+   "printed": true
+  },
+  {
+   "name": "hook_insert_1",
+   "group": "yaw",
+   "adjuster": "yawservo",
+   "color": [
+    0.96,
+    0.76,
+    0.15
+   ],
+   "printed": true
+  },
+  {
+   "name": "hook_insert_2",
+   "group": "yaw",
+   "adjuster": "yawservo",
+   "color": [
+    0.96,
+    0.76,
+    0.15
+   ],
+   "printed": true
+  },
+  {
+   "name": "yaw_adapter_plate",
+   "group": "yaw",
+   "adjuster": "yawservo",
+   "color": [
+    0.2,
+    0.65,
+    0.35
+   ],
+   "printed": true
+  },
+  {
+   "name": "yaw_horn",
+   "group": "yaw",
+   "adjuster": "yawservo",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "yaw_servo",
+   "group": "static",
+   "adjuster": "yawservo",
+   "color": [
+    0.42,
+    0.43,
+    0.48
+   ],
+   "printed": false
+  },
+  {
+   "name": "nut_bar_1",
+   "group": "static",
+   "adjuster": "yawservo",
+   "color": [
+    0.5,
+    0.33,
+    0.75
+   ],
+   "printed": true
+  },
+  {
+   "name": "nut_bar_2",
+   "group": "static",
+   "adjuster": "yawservo",
+   "color": [
+    0.5,
+    0.33,
+    0.75
+   ],
+   "printed": true
+  },
+  {
+   "name": "yaw_beam_1",
+   "group": "static",
+   "adjuster": "beam",
+   "color": [
+    0.95,
+    0.48,
+    0.1
+   ],
+   "printed": true
+  },
+  {
+   "name": "yaw_beam_2",
+   "group": "static",
+   "adjuster": "beam",
+   "color": [
+    0.95,
+    0.48,
+    0.1
+   ],
+   "printed": true
+  },
+  {
+   "name": "portal_front",
+   "group": "static",
+   "adjuster": "frame",
+   "color": [
+    0.8,
+    0.72,
+    0.55
+   ],
+   "printed": true
+  },
+  {
+   "name": "portal_rear",
+   "group": "static",
+   "adjuster": "frame",
+   "color": [
+    0.8,
+    0.72,
+    0.55
+   ],
+   "printed": true
+  },
+  {
+   "name": "skirt_stop_1",
+   "group": "static",
+   "adjuster": "stop",
+   "color": [
+    0.96,
+    0.76,
+    0.15
+   ],
+   "printed": true
+  },
+  {
+   "name": "skirt_stop_2",
+   "group": "static",
+   "adjuster": "stop",
+   "color": [
+    0.96,
+    0.76,
+    0.15
+   ],
+   "printed": true
+  },
+  {
+   "name": "skirt_stop_3",
+   "group": "static",
+   "adjuster": "stop",
+   "color": [
+    0.96,
+    0.76,
+    0.15
+   ],
+   "printed": true
+  },
+  {
+   "name": "skirt_stop_4",
+   "group": "static",
+   "adjuster": "stop",
+   "color": [
+    0.96,
+    0.76,
+    0.15
+   ],
+   "printed": true
+  },
+  {
+   "name": "beam_spacer_1",
+   "group": "static",
+   "adjuster": "beamspacer",
+   "color": [
+    0.5,
+    0.33,
+    0.75
+   ],
+   "printed": true
+  },
+  {
+   "name": "beam_spacer_2",
+   "group": "static",
+   "adjuster": "beamspacer",
+   "color": [
+    0.5,
+    0.33,
+    0.75
+   ],
+   "printed": true
+  },
+  {
+   "name": "beam_spacer_3",
+   "group": "static",
+   "adjuster": "beamspacer",
+   "color": [
+    0.5,
+    0.33,
+    0.75
+   ],
+   "printed": true
+  },
+  {
+   "name": "beam_spacer_4",
+   "group": "static",
+   "adjuster": "beamspacer",
+   "color": [
+    0.5,
+    0.33,
+    0.75
+   ],
+   "printed": true
+  },
+  {
+   "name": "screw_A1",
+   "group": "cam",
+   "adjuster": "cradle",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_M1",
+   "group": "cam",
+   "adjuster": "cradle",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_N1",
+   "group": "yaw",
+   "adjuster": "yawservo",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_B1",
+   "group": "yaw",
+   "adjuster": "cradle",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_B2",
+   "group": "yaw",
+   "adjuster": "cradle",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_B3",
+   "group": "yaw",
+   "adjuster": "cradle",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_B4",
+   "group": "yaw",
+   "adjuster": "cradle",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_C1",
+   "group": "yaw",
+   "adjuster": "gantry",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_C2",
+   "group": "yaw",
+   "adjuster": "gantry",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_C3",
+   "group": "yaw",
+   "adjuster": "gantry",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_C4",
+   "group": "yaw",
+   "adjuster": "gantry",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_D1",
+   "group": "yaw",
+   "adjuster": "railscrew",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_D2",
+   "group": "yaw",
+   "adjuster": "railscrew",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_D3",
+   "group": "yaw",
+   "adjuster": "railscrew",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_K1",
+   "group": "yaw",
+   "adjuster": "gantry",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_K2",
+   "group": "yaw",
+   "adjuster": "gantry",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_E1",
+   "group": "yaw",
+   "adjuster": "fixed",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_E2",
+   "group": "yaw",
+   "adjuster": "fixed",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_F1",
+   "group": "static",
+   "adjuster": "yawservo",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_F2",
+   "group": "static",
+   "adjuster": "yawservo",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_F3",
+   "group": "static",
+   "adjuster": "yawservo",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_F4",
+   "group": "static",
+   "adjuster": "yawservo",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_G1",
+   "group": "static",
+   "adjuster": "beam",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_G2",
+   "group": "static",
+   "adjuster": "beam",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_G3",
+   "group": "static",
+   "adjuster": "beam",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_G4",
+   "group": "static",
+   "adjuster": "beam",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_H1",
+   "group": "static",
+   "adjuster": "stop",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_H2",
+   "group": "static",
+   "adjuster": "stop",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_H3",
+   "group": "static",
+   "adjuster": "stop",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "screw_H4",
+   "group": "static",
+   "adjuster": "stop",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "printed": false
+  },
+  {
+   "name": "riser_block",
+   "group": "riser",
+   "adjuster": "fixed",
+   "color": [
+    0.8,
+    0.72,
+    0.55
+   ],
+   "printed": true
+  }
+ ]
+}

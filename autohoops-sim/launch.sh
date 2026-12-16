@@ -2,6 +2,7 @@
 # AutoHoops Sim launcher.
 #   ./launch.sh                 interactive viewer (default)
 #   ./launch.sh viewer [args]   viewer; e.g. --quality high_fidelity --stream --overlay
+#   ./launch.sh mechanism       viewer with the printed servo mechanism fitted to the red launcher
 #   ./launch.sh webcam          OpenCV window fed by the simulated webcam (examples/opencv_loop.py)
 #   ./launch.sh server          headless shared-memory webcam server (read with examples/live_client.py)
 #   ./launch.sh dataset [args]  scripts/generate_dataset.py
@@ -17,6 +18,7 @@ PY=.venv/bin/python
 cmd="${1:-viewer}"; shift || true
 case "$cmd" in
   viewer)   exec "$PY" -m app.viewer "$@" ;;
+  mechanism) exec "$PY" -m app.viewer --mechanism --preset 7 "$@" ;;
   webcam)   exec "$PY" examples/opencv_loop.py "$@" ;;
   server)   exec "$PY" scripts/webcam_server.py "$@" ;;
   dataset)  exec "$PY" scripts/generate_dataset.py "$@" ;;
@@ -25,5 +27,5 @@ case "$cmd" in
   validate) exec "$PY" scripts/validate_projection.py "$@" ;;
   test)     exec "$PY" -m pytest -q tests "$@" ;;
   assets)   exec "$PY" scripts/build_assets.py "$@" ;;
-  *) sed -n '2,12p' "$0"; exit 1 ;;
+  *) sed -n '2,13p' "$0"; exit 1 ;;
 esac

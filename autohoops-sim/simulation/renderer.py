@@ -43,9 +43,10 @@ def set_shadow_map_size(n: int):
 # Semantic class ids used by the segmentation mask
 SEMANTIC_IDS = {
     "background": 0, "environment": 1, "table": 2, "product": 3, "side_net": 4,
-    "launcher": 5, "ball": 6, "clutter": 7, "occluder": 8,
+    "launcher": 5, "ball": 6, "clutter": 7, "occluder": 8, "mechanism": 9,
     "backboard_red": 10, "rim_red": 11, "net_red": 12, "hoop_other_red": 13,
     "backboard_blue": 20, "rim_blue": 21, "net_blue": 22, "hoop_other_blue": 23,
+    "aruco_marker": 30, "aruco_quiet": 31,
 }
 
 
@@ -287,6 +288,31 @@ class SimRenderer:
     def set_launcher_yaw(self, side: str, yaw_deg: float):
         from .product.geometry import Rz
         self.nodes[f"launcher_turntable_{side}"].local.matrix = Rz(np.radians(yaw_deg))
+
+    def set_launcher_state(self, side: str, st):
+        """Pose the lever and, where fitted, the servo mechanism (st: simulation.mechanism.LauncherState)."""
+        from .product.geometry import T, Ry
+        P = self.product.params
+        hg = P["launcher"]["hinge"]
+        self.set_launcher_yaw(side, st.yaw_deg)
+        self.nodes[f"launcher_lever_{side}"].local.matrix = (
+            T(hg["x"], 0, P["base"]["rim_height"] + hg["z"]) @ Ry(np.radians(st.lever_deg)))
+        if f"mech_cam_{side}" in self.nodes:    # cam and nose turn about -y (positive = past the release)
+            from .mechanism import shift
+            m = self.product.mechanism
+            nom = m["adjust"]["nominal"]
+            for g in ("static", "yaw"):          # adjuster positions: slots and spacers on the printed mount
+                for adj in {p["adjuster"] for p in m["parts"] if p["group"] == g}:
+                    M = T(*(np.array(shift(adj, st.adjust, nom)) / 1000))
+                    if adj == "beamspacer" and nom["beam_spacer"]:     # spacers are drawn at the nominal thickness: stretch them
+                        k = max(st.adjust["beam_spacer"], 0.02) / nom["beam_spacer"]
+                        h = m["adjust"]["bar_h_m"]
+                        M = M @ np.diag([1, 1, k, 1]); M[2, 3] = -h * (1 - k)
+                    self.nodes[f"mech_{g}_{adj}_{side}"].local.matrix = M
+            self.nodes[f"mech_cam_{side}"].local.matrix = T(*m["shaft"]) @ Ry(-np.radians(st.cam_deg))
+            self.nodes[f"mech_nose_{side}"].local.matrix = T(*m["pivot"]) @ Ry(-np.radians(st.fold_deg))
+            for n in m["cam"]["noses"]:
+                self.nodes[f"mech_nose_{n}_{side}"].visible = n == st.nose
 
     def set_led_text(self, side: str, text: str):
         from .product.textures import led_display_texture

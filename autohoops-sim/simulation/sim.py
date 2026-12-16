@@ -14,6 +14,7 @@ from .product.builder import build_product
 from .product import geometry as G
 from .environment import build_environment
 from .motion import HoopMotion
+from .mechanism import LauncherMechanism
 
 SIDES = ("red", "blue")
 
@@ -43,6 +44,9 @@ class Simulation:
             self.renderer = SimRenderer(self.product, self.env, self.quality)
 
         self._init_motion()
+        mc = self.product_cfg.get("mechanism") or {}
+        self.launchers = {s: LauncherMechanism(self.product.mechanism, mc)
+                          for s in SIDES if self.product.mechanism and s in mc["sides"]}
         self.t = 0.0
         self.motion_t = 0.0
         self.paused = False
@@ -137,6 +141,8 @@ class Simulation:
             return
         for side in SIDES:
             self.renderer.set_hoop_offset(side, self.hoop_offset(side))
+            if side in self.launchers:
+                self.renderer.set_launcher_state(side, self.launchers[side].state)
 
     def step(self, dt: float):
         """Advance by dt seconds (no-op while paused)."""
@@ -145,6 +151,8 @@ class Simulation:
         self.t += dt
         if self.motor_on:
             self.motion_t += dt
+        for m in self.launchers.values():
+            m.step(dt)
         self.frame += 1
         self.apply()
 
@@ -181,6 +189,8 @@ class Simulation:
         self.motion_t = 0.0
         self.frame = 0
         self.motor_on = bool(self.motion_cfg.get("autostart", True))
+        for m in self.launchers.values():
+            m.reset()
         self.apply()
 
     # ------------------------------------------------------------- environment
@@ -198,4 +208,5 @@ class Simulation:
     def snapshot_state(self) -> dict:
         return {"t": self.t, "motion_t": self.motion_t, "frame": self.frame, "paused": self.paused,
                 "motor_on": self.motor_on, "mode": self.motion.mode, "coupling": self.coupling,
-                "offsets_m": {s: self.hoop_offset(s) for s in SIDES}}
+                "offsets_m": {s: self.hoop_offset(s) for s in SIDES},
+                "launchers": {s: vars(m.state).copy() for s, m in self.launchers.items()}}

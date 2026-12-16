@@ -24,9 +24,13 @@ the GPU, and runs both test suites. Use this environment for the
 
 ```bash
 ./launch.sh                 # interactive 3D viewer
+<<<<<<< ours
 ./launch.sh viewer --vision # track the red rim and orange ball in the webcam preview
 ./launch.sh viewer --masks  # start tracking and open the two detector masks
 ./launch.sh viewer --stream # stream webcam frames to a separate vision process
+=======
+./launch.sh mechanism       # viewer with the printed servo launcher drive fitted
+>>>>>>> theirs
 ./launch.sh webcam          # OpenCV window showing the simulated webcam
 ./launch.sh server          # headless webcam streamed over shared memory
 ./launch.sh dataset         # generate a labelled dataset
@@ -49,9 +53,10 @@ and [replaying a webcam recording](../vision_detection/README.md#replay-a-simula
 |---|---|
 | Left drag / right drag / scroll | Orbit / pan / zoom |
 | W A S D, Q E (Shift = faster) | Fly the view camera |
-| 1–6, R, V | Preset views, reset view, jump to the webcam's viewpoint |
+| 1–8, R, V | Preset views, reset view, jump to the webcam's viewpoint |
 | Space, `.` | Pause/resume, single step |
 | F, G, H | Toggle webcam frustum, label overlay, GUI |
+| L | Fire the launcher (mechanism fitted) |
 
 The side panel controls hoop motion, the webcam (resolution, field of view,
 distortion, pose, sensor settings), lighting and environment randomisation,
@@ -140,6 +145,67 @@ Other modes:
 - `manual`
 
 Motion is a function of time, so it doesn't depend on frame rate.
+
+## Servo launcher drive
+
+The launcher and base follow photos of the real unit (`../fabrication/dimensions.md`).
+`mechanism.enabled` in `product.yaml`, or `./launch.sh mechanism`, adds the printed
+parts and both servos from `../fabrication` to the launchers listed in `mechanism.sides`.
+
+It is **off by default** because the drive raises the game 45 mm: the hoops, every camera
+view and every label move with it. Turn it on for training data once the real game is raised.
+
+```python
+sim = Simulation(overrides={"product": {"mechanism": {"enabled": True}}})
+launcher = sim.launchers["red"]
+launcher.aim(12)        # degrees, limited to +-30
+launcher.fire()         # press, release, turn back
+sim.step(1 / 60)        # both servos move independently
+launcher.set_adjust({"fz": -2, "fx": 1}, nose="L18")   # move the firing servo on its slots, swap the nose
+```
+
+The printed mount is adjustable, and so is the model. `mechanism.adjust` in `product.yaml`
+(and the viewer's "Mount adjusters" sliders) sets the firing servo position `fx`/`fy`/`fz`,
+the yaw servo position `yx`/`yy` and the yaw beam spacer, in mm, within the printed slot
+ranges. `mechanism.nose` picks S12, M15 or L18. The cam tables cover every nose and every
+`fx`/`fz` on a 1 mm grid. A setting that never releases the modelled lever, or presses past
+its travel, is reported as not usable.
+
+The motion is quasi-static: the lever follows the cam profile and springs back at once.
+Spring force, servo torque and ball flight are not simulated.
+
+`.venv/bin/python scripts/check_mechanism.py` measures overlaps between the drive and the
+launcher over yaw, firing and return, for every nose and both ends of every adjuster.
+After changing a part, run `fabrication/cad/export_sim.py` to refresh `assets/mechanism`.
+
+### Yaw marker and webcam placement
+
+The drive carries an ArUco marker (`DICT_4X4_50`, id 7, 40 mm with a 7 mm quiet zone) on a deck
+bolted to the firing gantry, tilted 35° toward the player. It turns with the launcher, so the
+webcam can measure yaw. In the semantic render it is `aruco_marker` (30) and its quiet zone is
+`aruco_quiet` (31). Its pose in the launcher frame is in `assets/mechanism/mechanism.json` → `marker`.
+
+The default webcam pose in `configs/camera.yaml` came out of `scripts/camera_study.py`. Every
+combination below was rendered and checked for occlusion, pixel size and viewing angle:
+
+- 13 candidate poses;
+- 3 hoop positions;
+- 7 yaw angles;
+- 4 cam states;
+- ball in the cup or not.
+
+The chosen pose is 0.40 m above the table behind the red end, at (0.66, 0, 0.40) m. It sees the
+rim and the marker together in 100 % of the cases; the old low pose managed 52 %. With the
+mechanism off it still frames the hoop.
+
+| Script | What it does | Output |
+|---|---|---|
+| `scripts/camera_study.py` | study, marker size/tilt comparison, annotated views | `outputs/camera_study/` |
+| `scripts/camera_overview.py` | where the camera sits | `outputs/camera_study/placement_overview.png` |
+| `scripts/marker_yaw_check.py` | recovers yaw from the detected marker by two methods; shows that raw image rotation is not yaw | `outputs/marker_yaw/` |
+| `scripts/make_marker_pdf.py` | printable marker | `../fabrication/marker/` |
+
+Method details and results are in `../fabrication/DESIGN_REVIEW.md`, section 9.
 
 ## Datasets and evaluation
 
