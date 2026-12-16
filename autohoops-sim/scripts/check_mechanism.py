@@ -38,7 +38,9 @@ def solids(mesh):
         tm.update_faces((q[:, 0] != q[:, 1]) & (q[:, 1] != q[:, 2]))
         out, open_ = [], 0
         for c in tm.split(only_watertight=False, repair=False):
-            if c.is_watertight and c.volume < 0:
+            # A coarse weld can collapse a component. Only the signed volume
+            # is needed here, so avoid a centroid division on zero volume.
+            if c.is_watertight and np.sum(c.triangles[:, 0, 0] * c.triangles_cross[:, 0]) < 0:
                 c.invert()
             m = m3.Manifold(m3.Mesh(vert_properties=np.asarray(c.vertices * 1000, np.float32), tri_verts=np.asarray(c.faces, np.uint32)))
             if c.is_watertight and m.status() == m3.Error.NoError and m.volume() > 0:
@@ -57,7 +59,7 @@ class Checker:
         self.side = side
         self.sim = Simulation(overrides={"product": {"mechanism": {"enabled": True, "sides": [side]}}})
         parts = {p.name: p for p in self.sim.product.parts if p.mesh is not None and p.name.endswith("_" + side)
-                 or p.mesh is not None and p.name.startswith(f"base_wall_{side}")}
+                 or p.mesh is not None and p.name.startswith((f"base_wall_{side}_", f"base_rail_{side}_"))}
         self.game, self.mech, self.skipped = {}, {}, []
         for n, p in parts.items():
             if not n.startswith(("launcher_", "base_", "mech_")):
@@ -77,16 +79,22 @@ class Checker:
             m.set_adjust({**m.nominal, **(adjust or {})}, nose)
         m.pose(yaw=yaw, cam=cam, returning=returning)
         sim.apply()
-        world = {}
+        world, bounds = {}, {}
         for n in {*self.mech, *self.game}:
             M = np.array(sim.renderer.nodes[n].world.matrix)[:3].astype(float)
             M[:, 3] *= 1000
             world[n] = [m.transform(M) for m in (self.mech.get(n) or self.game.get(n))]
+            bounds[n] = [p.bounding_box() for p in world[n]]
         out = []
         for a, b in self.pairs:
             if not sim.renderer.nodes[a].visible:     # nose variants that are not fitted
                 continue
-            v = sum((p ^ q).volume() for p in world[a] for q in world[b])
+            # Skip exact solid intersections only when the bounding boxes
+            # are disjoint. Check every potentially touching component pair.
+            v = sum((p ^ q).volume() for p, x in zip(world[a], bounds[a])
+                    for q, y in zip(world[b], bounds[b])
+                    if x[3] >= y[0] and y[3] >= x[0] and x[4] >= y[1] and y[4] >= x[1]
+                    and x[5] >= y[2] and y[5] >= x[2])
             if v > 0.25:      # same limit as fabrication/cad/validate.py: below it is mesh and 1-degree table noise
                 out.append((a, b, round(v, 2)))
         return out
@@ -103,6 +111,8 @@ class Checker:
     def settings(self):
         """nominal, each nose, and each adjuster at both ends of its range on its own"""
         m = self.sim.launchers[self.side]
+        cfg = self.sim.product_cfg["mechanism"]
+        yield "configured", cfg["adjust"], cfg["nose"]
         yield "nominal", {}, None
         for n in m.mech["cam"]["noses"]:
             yield f"nose {n}", {}, n

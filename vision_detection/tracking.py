@@ -79,5 +79,19 @@ class HoopModel:
             return {'method':'sinusoid','target_t_s':t+horizon,'x_px':float(x),
                     'period_s':period,'fit_rmse_px':rmse,'horizon_s':horizon}
         # Short-horizon diagnostic; unreliable near a reversal.
+        window = self.cfg.get('velocity_fit_s')
+        if window:
+            # Estimate the slope in pixels per second directly from observations.
+            # The filtered velocity can lag a new stroke by several camera frames.
+            recent = [(ts - t, x) for ts, x in self.history if t - ts <= window]
+            if len(recent) < 3:
+                return None
+            times, positions = np.array(recent).T
+            slope, intercept = np.polyfit(times, positions, 1)
+            residual = positions - (intercept + slope * times)
+            if np.sqrt(np.mean(residual**2)) > self.cfg['max_rmse_px']:
+                return None
+            return {'method':'constant_velocity','target_t_s':t+horizon,
+                    'x_px':float(intercept + slope*horizon),'horizon_s':horizon}
         return {'method':'constant_velocity','target_t_s':t+horizon,
                 'x_px':state['x_px']+state['vx_px_s']*horizon,'horizon_s':horizon}

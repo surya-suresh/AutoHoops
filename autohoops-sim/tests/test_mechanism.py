@@ -24,7 +24,7 @@ def make(mech):
 
 
 def test_launcher_dimensions_match_the_cad(mech):
-    P = load_yaml("configs/product.yaml")
+    P = Simulation(overrides=ON, with_renderer=False).product.params
     lc, g = P["launcher"], mech["game"]
     hk, hg, ar = lc["hooks"], lc["hinge"], lc["arm"]
     pairs = {
@@ -136,3 +136,108 @@ def test_rendered_rim_matches_its_label_with_the_mechanism_fitted():
     ids = sim.renderer.render_ids(cam.model, plan["width"], plan["height"], plan["K"], only={SEMANTIC_IDS["rim_red"]})
     b = _bbox_from_mask(ids == SEMANTIC_IDS["rim_red"])
     assert np.max(np.abs(np.array(b) - np.array(cam.ground_truth["hoops"]["red"]["bbox_rim_amodal"]))) <= 0.55
+
+
+@pytest.fixture(scope="module")
+def fitted():
+    return Simulation(with_renderer=False, overrides=ON)
+
+
+@pytest.mark.parametrize("dt", [1, 1 / 15, 1 / 120])
+def test_rig_command_press_and_flight_share_one_clock(fitted, dt):
+    sim = fitted
+    sim.reset()
+    sim.set_manual_position(0)
+    sim.set_shooting(True)
+    shot = sim.shot
+    drive = sim.launchers["red"]
+    delay = (drive.release - drive.park) / drive.rates["press"]
+    assert shot.forecast_s == pytest.approx(delay + shot.flight_s)
+    assert shot.forecast_s == pytest.approx(.7062, abs=.0001)
+    assert shot.swivel_distances(0)[0] == pytest.approx(.230)
+    assert shot.neutral_rim + shot.world_offset == pytest.approx(sim.hoop_state("red")["rim_center_world"])
+    assert shot.cup[2] + shot.world_offset[2] == pytest.approx(.1063, abs=.0001)
+    assert shot.drop == drive.peak_m
+    assert shot.release(0, wind_up=True)
+    assert not shot.release(0)
+    assert shot.fired_at == pytest.approx(delay)
+    assert shot.phase(.30) == "pressing"
+    while sim.t < .95:
+        sim.step(dt)
+    assert (drive.state.phase, drive.state.shots) == ("parked", 1)
+    assert (shot.attempts, shot.makes, shot.last_result) == (1, 1, "make")
+    sim.step(1)
+    assert shot.phase(sim.t) == "loaded"
+    assert shot.release(sim.t)
+    sim.step(.25)
+    assert shot.position(sim.t)[2] < shot.cup[2]
+    sim.set_time(0)
+    assert drive.state.phase == "parked" and shot.attempts == 0
+
+
+def test_yaw_is_sampled_at_cam_release_even_in_one_large_step(fitted):
+    sim = fitted
+    sim.reset()
+    sim.set_shooting(True)
+    drive = sim.launchers["red"]
+    drive.pose(yaw=-30)
+    drive.aim(30)
+    expected_yaw = -30 + drive.release_delay_s * drive.rates["yaw"]
+    assert drive.fire()
+    sim.step(.55)
+    assert drive.state.yaw_deg == 30
+    assert sim.shot.yaw_deg == pytest.approx(expected_yaw)
+    assert sim.shot.attempts == 1 and sim.shot.phase(sim.t) == "in flight"
+
+
+def test_unusable_cams_do_not_launch_a_ball(fitted):
+    sim = fitted
+    sim.reset()
+    sim.set_shooting(True)
+    drive = sim.launchers["red"]
+    try:
+        for nose, adjust in (("L18", {}), ("S12", {"fx": -5}), ("S12", {"fx": 8}), ("S12", {"fz": -4})):
+            drive.set_adjust({**drive.nominal, **adjust}, nose)
+            sim.apply()
+            assert not drive.usable and sim.shot.forecast_s is None
+            assert not sim.shot.release(sim.t)
+            sim.step(.8)
+            assert sim.shot.attempts == 0 and drive.state.shots == 0
+    finally:
+        cfg = sim.product_cfg["mechanism"]
+        drive.set_adjust(cfg["adjust"], cfg["nose"])
+        sim.reset()
+
+
+def test_rig_camera_sees_cup_and_waits_for_the_cam():
+    from app.viewer import Viewer
+    viewer = Viewer(size=(800, 600), offscreen=True, mechanism=True)
+    try:
+        viewer.start_practice()
+        sim = viewer.sim
+        viewer.set_auto_shooting(True)
+        viewer.show_gt3d = False
+        shot = sim.shot
+        assert viewer.arc.local.position == pytest.approx(shot.world_offset)
+        assert viewer.vision_pipeline.cfg["prediction"]["horizon_s"] == pytest.approx(shot.forecast_s)
+        sim.renderer.set_ball_position(None)
+        for _ in range(4):
+            viewer._capture()
+            sim.step(1 / 30)
+            sim.renderer.set_ball_position(None)
+        assert shot.attempts == 0
+        sim.apply()
+        for _ in range(8):
+            viewer._capture()
+            if shot.attempts:
+                break
+            sim.step(1 / 30)
+        assert shot.attempts == 1
+        sim.step(.32)
+        assert shot.phase(sim.t) == "pressing" and shot.drive.state.shots == 0
+        rendered = sim.renderer.nodes["ball_00"].world.matrix[:3, 3]
+        assert rendered == pytest.approx(shot.position(sim.t) + shot.world_offset, abs=1e-6)
+        sim.step(.5)
+        assert (shot.drive.state.shots, shot.makes, shot.attempts) == (1, 1, 1)
+    finally:
+        viewer.canvas.close()

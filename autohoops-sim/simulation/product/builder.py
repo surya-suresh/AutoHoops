@@ -50,6 +50,7 @@ class ProductModel:
     params: dict
     parts: list[Part] = field(default_factory=list)
     hoops: dict[str, HoopInfo] = field(default_factory=dict)
+    cup_centers: dict[str, np.ndarray] = field(default_factory=dict)
     textures: dict[str, Path] = field(default_factory=dict)
     mechanism: dict | None = None   # loaded mechanism.json when the servos are fitted
 
@@ -83,6 +84,15 @@ def build_product(params: dict, texture_dir: Path | None = None) -> ProductModel
 
     mech = P.get("mechanism") or {}
     mech = load_mechanism() if mech.get("enabled") else None
+    if mech:
+        # The exported cam tables describe one specific deck and tab profile.
+        # Keep the measured court and rim, and use the matching contact surfaces.
+        game = mech["game"]
+        P["base"]["rim_height"] = game["deck_z"]
+        P["launcher"]["pod_top_z"] = game["pod_top_z"]
+        arm = P["launcher"]["arm"]
+        arm.update(start_z=game["arm_start_z"], tip_z=game["arm_tip_z"],
+                   tab_top_z=game["tab_top_z"], tab_lip_z=game["tab_lip_z"])
     lift = T(0, 0, mech["raise_m"]) if mech else np.eye(4)
     M.mechanism = mech
     M.add("product", None, lift)
@@ -118,41 +128,31 @@ def _build_tower(M, P, x_face):
     M.add("tower", "product", np.eye(4), None)
     M.add("tower_body", "tower", np.eye(4), body, "tower_plastic")
 
-    # Sloped / concave apron on both faces carrying the logo panel.
-    court_z = base["court"]["z_at_tower"]
-    z_top = tw["apron_top_z"]
-    reach = tw["apron_reach"]
-    n_arc = 24
-    # Concave flare (quarter ellipse centred at (face+reach, top)):
-    #   x = face + reach*(1-sin(theta)), z = court + (top-court)*(1-cos(theta)), theta 0..pi/2
-    th_ = np.linspace(0, np.pi / 2, n_arc)
-    prof_x = x_face + reach * (1 - np.sin(th_))
-    prof_z = court_z + (z_top - court_z) * (1 - np.cos(th_))
-    # th_=0 -> (face+reach, court)   th_=pi/2 -> (face, top): circle centred at (face+reach, top) -> concave
+    # IMG_1022 shows a straight shoulder above a thicker lower housing.
+    court_z, z_top, reach = base["court"]["z_at_tower"], tw["apron_top_z"], tw["apron_reach"]
+    n_arc = 2
+    prof_x = np.array([x_face + reach, x_face])
+    prof_z = np.array([max(court_z, base["rail_top_at_tower"]), z_top])
     # keep the apron just inside the side nets
     sn = P["side_nets"]
     apron_w = width - 2 * (sn["frame_thickness"] - sn.get("offset_from_tower_side", 0.0)) - 0.001
     for side, rot in (("red", 0.0), ("blue", np.pi)):
         # solid apron: polygon in XZ, extruded across Y
-        poly = np.vstack([np.c_[prof_x, prof_z], [x_face - 0.001, z_top], [x_face - 0.001, court_z - 0.004],
-                          [x_face + reach, court_z - 0.004]])
+        poly = np.vstack([np.c_[prof_x, prof_z], [x_face - 0.001, z_top], [x_face - 0.001, 0],
+                          [x_face + reach, 0]])
         solid = G.extrude(poly, apron_w, z0=-apron_w / 2)  # XY polygon extruded along Z
         # map polygon-plane (x,y)->(x,z), extrusion z->y
         Mx = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1.0]])
         solid = solid.transformed(Mx)
         M.add(f"tower_apron_{side}", "tower", Rz(rot), solid, "tower_plastic")
-        # textured skin on the curved surface (u across width, v along arc from bottom to top)
-        nu = 2
+        # Logo on the shoulder.
         pos, uv, faces = [], [], []
         arc = np.r_[0, np.cumsum(np.hypot(np.diff(prof_x), np.diff(prof_z)))]
         arc /= arc[-1]
         off = 0.0004
         for i in range(n_arc):
-            # outward normal of profile (perpendicular, pointing away from circle centre)
-            cx, cz = x_face + reach, z_top
-            nx, nz = prof_x[i] - cx, prof_z[i] - cz
-            nn = np.hypot(nx, nz)
-            nx, nz = -nx / nn, -nz / nn  # concave surface faces away from centre? centre is outside -> invert
+            nx, nz = z_top - prof_z[0], reach
+            nx, nz = np.array([nx, nz]) / np.hypot(nx, nz)
             for j, y in enumerate((-apron_w / 2 + 0.003, apron_w / 2 - 0.003)):
                 pos.append((prof_x[i] + nx * off, y, prof_z[i] + nz * off))
                 uv.append(((y + apron_w / 2) / apron_w, arc[i]))
@@ -223,6 +223,15 @@ def _build_lane(M, P, side, lane, x_face, x_end, W):
     deck = G.extrude(plan, b["deck_thickness"], holes=[hole, cup], z0=deck_z0)
     M.add(f"base_deck_{side}", lane, np.eye(4), deck, "black_plastic")
 
+    # Tapered rails rise independently of the printed court and swivel deck.
+    height = b["rail_top_at_tower"] - rim_h
+    for sgn in (-1, 1):
+        rise = np.eye(4)
+        rise[1, 0], rise[1, 3] = sgn * slope, -sgn * slope * x_face
+        y0, y1 = sorted([sgn * hw, sgn * (hw - 0.010)])
+        rail = _xz_prism([(x_face, rim_h), (x_taper, rim_h), (x_face, rim_h + height)], y0, y1)
+        M.add(f"base_rail_{side}_{sgn}", lane, rise, rail, "black_plastic")
+
     # --- side walls with foot arch cut-outs, sheared to follow the taper -------
     fa = b["foot_arch"]
     xa, xb = x_face + fa["start_from_tower"], x_face + fa["end_from_tower"]
@@ -263,8 +272,11 @@ def _build_lane(M, P, side, lane, x_face, x_end, W):
     court = MeshData(np.array(pos), np.array(faces), np.tile([0, 0, 1.0], (len(pos), 1)), np.array(uv))
     M.add(f"court_{side}", lane, np.eye(4), court, "court", cast_shadow=False)
     # court support slab (so the insert has thickness)
-    slab = G.extrude(hole, 0.003, z0=min(z0, z1) - 0.0032)
-    M.add(f"court_support_{side}", lane, np.eye(4), slab, "black_plastic")
+    slab = G.extrude(hole, 0.003, z0=-0.0032)
+    incline = np.eye(4)
+    incline[2, 0] = (z1 - z0) / (x_c1 - x_c0)
+    incline[2, 3] = z0 - incline[2, 0] * x_c0
+    M.add(f"court_support_{side}", lane, np.eye(4), slab.transformed(incline), "black_plastic")
 
 
 # -----------------------------------------------------------------------------
@@ -561,11 +573,14 @@ def _build_launcher(M, P, side, lane, x_end):
     root = _xz_prism([(hx, hz - 0.001), (x0 + 0.003, z0 - 0.005), (x0 + 0.003, z0 - 0.0005), (hx, hz + hr - 0.0002)], -bi + 0.0004, bi - 0.0004)
     arm = G.merge([plate, bowl, tab, boss, post, roll, root])
     M.add(f"launcher_arm_{side}", lg, T(-hx, 0, -hz), arm, color, semantic="launcher")
-    # optional ball waiting in the cup (balls.in_cup lists the sides), drawn with the lever
-    if side in (P.get("balls", {}).get("in_cup") or []):
-        r = P["balls"]["diameter"] / 2
-        zc = z0 + m * (cx - x0) + (np.sqrt(r * r - cr * cr) if cr < r else r - cd)
-        M.add(f"ball_cup_{side}", lg, T(cx - hx, 0, zc - z_deck - hz), G.uv_sphere(r, 40, 20), "ball", semantic="ball")
+    # The arm mesh and cup are deck-relative. H already adds the deck height.
+    r = P["balls"]["diameter"] / 2
+    seat = np.sqrt(r * r - cr * cr) if cr < r else r - cd
+    ball = np.array([cx - hx, 0, z0 + m * (cx - x0) + seat - hz, 1])
+    pose = M.part(lane).matrix @ M.part(g).matrix @ M.part(tg).matrix @ H
+    M.cup_centers[side] = (pose @ ball)[:3]
+    if side in (P["balls"].get("in_cup") or []):
+        M.add(f"ball_cup_{side}", lg, T(*ball[:3]), G.uv_sphere(r, 40, 20), "ball", semantic="ball")
     # torsion spring coil beside the hinge (its wire legs are not modelled)
     q = np.linspace(0, 7 * 2 * np.pi, 360)
     helix = np.stack([0.0029 * np.cos(q), np.linspace(-0.006, 0.006, len(q)), 0.0029 * np.sin(q)], 1)
@@ -582,15 +597,14 @@ def _build_balls(M, P, x_face, x_end):
     rng = np.random.default_rng(11)
     x_court_end = x_end - P["launcher"]["center_from_end"] - c["end_from_launcher"]
     placed = []
-    # balls roll to the launcher end of the court
+    # Keep the spare balls along both rails, clear of the loaded cup in the webcam.
     for side, n, sgn in (("red", bp["placed_on_court"], 1), ("blue", bp["placed_on_court_blue"], -1)):
         x_g = x_court_end - r - 0.006
         for i in range(n):
-            y = -c["width_at_end"] / 2 + r + 0.002 + i * (2 * r + 0.0015)
-            x = x_g + rng.uniform(-0.004, 0.004)
-            if y > c["width_at_end"] / 2 - r:   # row is full: start the next one
-                x, y = x - 2 * r - 0.006, rng.uniform(-0.04, 0.04)
-            z = c["z_at_end"] + r + 0.0004
+            y = 0 if i == 0 else (-1)**i * (c["width_at_end"] / 2 - r - 0.003)
+            x = x_g - max(0, (i - 1) // 2) * (2 * r + 0.003)
+            slope = (c["z_at_tower"] - c["z_at_end"]) / (x_court_end - x_face)
+            z = c["z_at_end"] + r + slope * (x_court_end - x)
             placed.append((sgn * x, sgn * y, z))
     for i, (x, y, z) in enumerate(placed[: bp["count"]]):
         M.add(f"ball_{i:02d}", "balls", T(x, y, z) @ Rz(rng.uniform(0, 6.28)) @ Rx(rng.uniform(0, 6.28)), ball, "ball", semantic="ball")

@@ -14,6 +14,7 @@ from .product.builder import build_product
 from .product import geometry as G
 from .environment import build_environment
 from .motion import HoopMotion
+from .shooting import RedLaneShot
 from .mechanism import LauncherMechanism
 
 SIDES = ("red", "blue")
@@ -52,6 +53,7 @@ class Simulation:
         self.paused = False
         self.motor_on = bool(self.motion_cfg.get("autostart", True))
         self.frame = 0
+        self.shot = None
         self.led_text = {s: self.product_cfg["graphics"].get(f"display_text_{s}", "00") for s in SIDES}
         self.apply()
 
@@ -135,19 +137,49 @@ class Simulation:
         }
 
     # -------------------------------------------------------------------- time
-    def apply(self):
-        """Push the current state into the renderer."""
+    def set_shooting(self, enabled):
+        """Load a red ball in the cup, or restore it to its original position."""
+        if enabled == (self.shot is not None):
+            return
+        if enabled:
+            if not self.product_cfg["balls"]["placed_on_court"] or not self.product_cfg["balls"]["count"]:
+                raise ValueError("Shooting requires a red-lane ball")
+            self.shot = RedLaneShot(self.product, self.launchers.get("red"))
+        else:
+            self.shot = None
+            if self.renderer is not None:
+                self.renderer.set_ball_position(self.product.part("ball_00").matrix[:3, 3])
+                self.renderer.set_launcher_pose("red", self.product_cfg["launcher"]["yaw_deg"], 0)
+        if self.renderer is not None:
+            self.renderer.set_visible("ball_cup_red", not enabled)
+        self.apply()
+
+    def apply(self, exposure_offset=0.0):
+        """Pose the scene at the frame time or at a sample within its exposure."""
+        if self.shot is not None:
+            self.shot.sync_drive(self.t)
         if self.renderer is None:
             return
+        mt = self.motion_t + (exposure_offset if self.motor_on else 0.0)
         for side in SIDES:
-            self.renderer.set_hoop_offset(side, self.hoop_offset(side))
+            self.renderer.set_hoop_offset(side, self.hoop_offset(side, mt))
             if side in self.launchers:
                 self.renderer.set_launcher_state(side, self.launchers[side].state)
+        if self.shot is not None:
+            t = self.t + exposure_offset
+            if not self.shot.drive:
+                self.renderer.set_launcher_pose("red", self.shot.yaw_deg, self.shot.lever_angle(t))
+            self.renderer.set_ball_position(self.shot.position(t, self.hoop_offset("red", mt)))
 
     def step(self, dt: float):
         """Advance by dt seconds (no-op while paused)."""
         if self.paused:
             return
+        if self.shot is not None:
+            self.shot.sync_drive(self.t, dt)
+            def offset_at(t):
+                return self.hoop_offset("red", self.motion_t + (t - self.t if self.motor_on else 0))
+            self.shot.advance(self.t, self.t + dt, offset_at)
         self.t += dt
         if self.motor_on:
             self.motion_t += dt
@@ -167,6 +199,11 @@ class Simulation:
         """Jump to simulation time t (deterministic: motor assumed running since t=0)."""
         self.t = float(t)
         self.motion_t = float(t)
+        for m in self.launchers.values():
+            if m.state.phase != "parked":
+                m.reset()
+        if self.shot is not None:
+            self.shot.reset()
         self.apply()
 
     def pause(self):
@@ -188,6 +225,8 @@ class Simulation:
         self.t = 0.0
         self.motion_t = 0.0
         self.frame = 0
+        if self.shot is not None:
+            self.shot.reset()
         self.motor_on = bool(self.motion_cfg.get("autostart", True))
         for m in self.launchers.values():
             m.reset()

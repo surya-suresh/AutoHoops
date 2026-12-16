@@ -27,6 +27,11 @@ class VisionPipeline:
         self.shot = ShotEstimator(self.cfg['shot'])
         self.launcher = LauncherTracker(self.cfg) if 'launcher' in self.cfg else None
 
+    def on_launch(self, t):
+        """Start a crossing window and reacquire the ball after the velocity jump."""
+        self.ball = Tracker(self.cfg['ball'])
+        self.shot.arm(t)
+
     def process(self,frame,t):
         camera = self.cfg['camera']
         if self.launcher and frame.shape[:2] != (camera['height'], camera['width']):

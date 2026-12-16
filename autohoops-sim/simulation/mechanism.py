@@ -2,7 +2,7 @@
 
 Quasi-static and rigid. The lever height comes from tables computed from the CAD nose and lever profiles
 for every nose (S12 / M15 / L18) and every firing-servo position (fx, fz) on a 1 mm grid; after the release
-the lever returns at once. Spring force, servo torque, impact and ball flight are not simulated.
+the lever returns at once. The separate flight model uses the release event and yaw.
 
 Cam angle: 0 is the nominal release, negative is before it. A shot presses from park (12 deg before first
 contact) to `overtravel` past the release, then turns back while the nose folds past the tab.
@@ -47,6 +47,8 @@ class LauncherMechanism:
         c = mech["cam"]
         self.yaw_limit = float(mech["yaw_limit_deg"])
         self.rates = {k: float(cfg[k + "_rate_deg_s"]) for k in ("yaw", "press", "return")}
+        if any(not math.isfinite(v) or v <= 0 for v in self.rates.values()):
+            raise ValueError("Servo rates must be finite and positive")
         self.nominal = dict(mech["adjust"]["nominal"])
         self.ranges = mech["adjust"]["ranges"]
         self.overtravel = float(c["overtravel_deg"])
@@ -92,6 +94,17 @@ class LauncherMechanism:
         self.yaw_target = float(np.clip(yaw_deg, -self.yaw_limit, self.yaw_limit))
         return self.yaw_target
 
+    def yaw_after(self, dt):
+        d = self.rates["yaw"] * dt
+        return self.state.yaw_deg + float(np.clip(self.yaw_target - self.state.yaw_deg, -d, d))
+
+    @property
+    def release_delay_s(self):
+        """Remaining press time from this cam pose, or None if it cannot release."""
+        if not self.usable or self.state.phase == "returning" or self.state.cam_deg >= self.release:
+            return None
+        return (self.release - self.state.cam_deg) / self.rates["press"]
+
     def fire(self) -> bool:
         """Start a shot. Ignored while one is running."""
         if self.state.phase != "parked":
@@ -109,15 +122,16 @@ class LauncherMechanism:
 
     def step(self, dt: float):
         st = self.state
-        d = self.rates["yaw"] * dt
-        st.yaw_deg += float(np.clip(self.yaw_target - st.yaw_deg, -d, d))
+        st.yaw_deg = self.yaw_after(dt)
         if st.phase == "pressing":
             before = st.cam_deg
             st.cam_deg = min(self.end, before + self.rates["press"] * dt)
             st.shots += before < self.release <= st.cam_deg
             if st.cam_deg >= self.end:
                 st.phase = "returning"
-        elif st.phase == "returning":
+                # Spend the remainder of a coarse step on the return stroke.
+                dt = max(0, dt - (self.end - before) / self.rates["press"])
+        if st.phase == "returning":
             st.cam_deg = max(self.park, st.cam_deg - self.rates["return"] * dt)
             if st.cam_deg <= self.park:
                 st.phase = "parked"

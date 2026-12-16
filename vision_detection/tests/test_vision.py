@@ -48,6 +48,18 @@ class VisionTests(unittest.TestCase):
         m=HoopModel(CFG['prediction']); st={'observed':True,'velocity_ready':True,'x_px':0,'vx_px_s':0}
         for t in np.arange(0,7,1/60): m.update(float(t),{'x_px':scene(t)[0][0]})
         p=m.predict(7,.35,st); self.assertEqual(p['method'],'sinusoid'); self.assertLess(abs(p['x_px']-scene(7.35)[0][0]),3)
+
+    def test_short_velocity_fit_uses_recent_observation_times(self):
+        model = HoopModel(dict(CFG['prediction'], velocity_fit_s=0.24))
+        state = dict(observed=True, velocity_ready=True, x_px=0, vx_px_s=0)
+        for t in (0.0, 0.07):
+            model.update(t, {'x_px': 600 + 100*t})
+        self.assertIsNone(model.predict(0.07, 0.30, state))
+        model.update(0.19, {'x_px': 619})
+        self.assertAlmostEqual(model.predict(0.19, 0.30, state)['x_px'], 649)
+        self.assertIsNone(model.predict(0.20, 0.30, dict(state, observed=False)))
+        model.update(0.50, {'x_px': 610})
+        self.assertIsNone(model.predict(0.50, 0.30, state))
     def test_shot(self):
         p=VisionPipeline(CFG); p.shot.arm(4.0); event=None
         for i in range(240,310):

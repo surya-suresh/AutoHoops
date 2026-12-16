@@ -11,6 +11,7 @@
 #   ./launch.sh validate        check rendered masks against projected ground truth
 #   ./launch.sh assets          export the model as GLB files to assets/models
 #   ./launch.sh test            pytest
+#   ./launch.sh check-shot      check scale, timing and mean force on the ball
 set -euo pipefail
 cd "$(dirname "$0")"
 PY=.venv/bin/python
@@ -18,7 +19,8 @@ PY=.venv/bin/python
 cmd="${1:-viewer}"; shift || true
 case "$cmd" in
   viewer)   exec "$PY" -m app.viewer "$@" ;;
-  mechanism) exec "$PY" -m app.viewer --mechanism --preset 7 "$@" ;;
+  check-shot) exec "$PY" -m scripts.check_launch "$@" ;;
+  mechanism) exec "$PY" -m app.viewer --mechanism "$@" ;;
   webcam)   exec "$PY" examples/opencv_loop.py "$@" ;;
   server)   exec "$PY" scripts/webcam_server.py "$@" ;;
   dataset)  exec "$PY" scripts/generate_dataset.py "$@" ;;
@@ -27,5 +29,5 @@ case "$cmd" in
   validate) exec "$PY" scripts/validate_projection.py "$@" ;;
   test)     exec "$PY" -m pytest -q tests "$@" ;;
   assets)   exec "$PY" scripts/build_assets.py "$@" ;;
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+  *) sed -n '2,14p' "$0"; exit 1 ;;
 esac

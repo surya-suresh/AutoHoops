@@ -281,6 +281,12 @@ class SimRenderer:
         self._env_map = gfx.Texture(data, dim=2, size=(size, size, 6), generate_mipmaps=True, colorspace="physical")
 
     # ------------------------------------------------------------- dynamic
+    def set_ball_position(self, position):
+        ball = self.nodes["ball_00"]
+        ball.visible = position is not None
+        if ball.visible:
+            ball.local.position = position
+
     def set_hoop_offset(self, side: str, s: float):
         o = self._hoop_origin[side]
         self.nodes[f"hoop_{side}"].local.position = (o[0], o[1] + s, o[2])
@@ -289,14 +295,16 @@ class SimRenderer:
         from .product.geometry import Rz
         self.nodes[f"launcher_turntable_{side}"].local.matrix = Rz(np.radians(yaw_deg))
 
+    def set_launcher_pose(self, side, yaw_deg, lever_rad):
+        from .product.geometry import Ry
+        self.set_launcher_yaw(side, yaw_deg)
+        name = f"launcher_lever_{side}"
+        self.nodes[name].local.matrix = self.product.part(name).matrix @ Ry(lever_rad)
+
     def set_launcher_state(self, side: str, st):
         """Pose the lever and, where fitted, the servo mechanism (st: simulation.mechanism.LauncherState)."""
         from .product.geometry import T, Ry
-        P = self.product.params
-        hg = P["launcher"]["hinge"]
-        self.set_launcher_yaw(side, st.yaw_deg)
-        self.nodes[f"launcher_lever_{side}"].local.matrix = (
-            T(hg["x"], 0, P["base"]["rim_height"] + hg["z"]) @ Ry(np.radians(st.lever_deg)))
+        self.set_launcher_pose(side, st.yaw_deg, np.radians(st.lever_deg))
         if f"mech_cam_{side}" in self.nodes:    # cam and nose turn about -y (positive = past the release)
             from .mechanism import shift
             m = self.product.mechanism

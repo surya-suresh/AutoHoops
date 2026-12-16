@@ -1,0 +1,5 @@
+focal_prior_px,fitted_focal_px,overhead_views,swivel_along_mm,rim_along_mm,along_lane_mm,lateral_magnitude_mm,planar_distance_mm,rim_above_tape_plane_mm
+1420,1485.9,19,291.2,64.8,226.4,27.55,228.07,157.33
+1536,1558.3,19,291.07,63.52,227.55,27.55,229.21,161.24
+1650,1642.5,19,290.92,62.12,228.8,27.51,230.45,165.61
+1800,1761.8,19,290.72,60.27,230.45,27.47,232.09,171.58

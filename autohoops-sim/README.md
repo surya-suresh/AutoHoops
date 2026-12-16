@@ -24,13 +24,15 @@ the GPU, and runs both test suites. Use this environment for the
 
 ```bash
 ./launch.sh                 # interactive 3D viewer
-<<<<<<< ours
+./launch.sh viewer --practice  # inspect a centered shot, L to launch
+./launch.sh check-shot         # report geometry, timing and estimated force
 ./launch.sh viewer --vision # track the red rim and orange ball in the webcam preview
 ./launch.sh viewer --masks  # start tracking and open the two detector masks
+./launch.sh viewer --auto-shoot --masks  # time red-lane shots from the webcam
 ./launch.sh viewer --stream # stream webcam frames to a separate vision process
-=======
-./launch.sh mechanism       # viewer with the printed servo launcher drive fitted
->>>>>>> theirs
+./launch.sh mechanism       # inspect the printed servo rig
+./launch.sh mechanism --practice  # launch with the rig and a stationary hoop
+./launch.sh check-shot --mechanism  # include the fitted cam delay
 ./launch.sh webcam          # OpenCV window showing the simulated webcam
 ./launch.sh server          # headless webcam streamed over shared memory
 ./launch.sh dataset         # generate a labelled dataset
@@ -47,16 +49,68 @@ enabled, **GT masks** colors the simulator's labeled hoop regions. See the visio
 guide for [live tracking](../vision_detection/README.md#live-simulator-tracking)
 and [replaying a webcam recording](../vision_detection/README.md#replay-a-simulator-recording).
 
+### Inspecting a shot
+
+Run `./launch.sh viewer --practice` for the red lane at 0.35× speed. The rim starts
+centered and stationary. The removable side panels are hidden as in the measurement
+videos. Press **L** to launch and **7** for the flight view. Drag **manual position**
+to move the hoop. The panel displays both the 230 mm distance along the lane and
+the current horizontal distance from the swivel axis to the rim center. Turning
+the launcher moves the ball around the axis, leaving those distances unchanged.
+
+While loaded, change **Yaw**, **Release energy** and **Ball mass (g)**. The
+provisional 3 g value lives in [product.yaml](configs/product.yaml) under
+`balls.mass_g`. Editing that file persists across restarts. By default the speed
+stays fixed when you change mass and the force estimate updates. Select **Keep
+force fixed when changing mass** to see the trajectory change instead, within
+the slider limits. **Reference shot** restores zero yaw and 1× energy. The
+energy setting is a proxy for the unknown effect of extra flex after the stop.
+
+The following commands work without opening the viewer.
+
+```bash
+./launch.sh check-shot --plot outputs/launch_calibration/reference.png
+./launch.sh check-shot --offset-mm 27.5
+./launch.sh check-shot --mass-g 3 --force-n 0.835
+./launch.sh check-shot --energy 0.94 --yaw-deg 0 --tab-drop-mm 12.4
+./launch.sh check-shot --clip-median
+```
+
+The first command compares a centered reference to 30 flight estimates.
+The last uses the median velocity components inferred from the recording.
+See [measurements and assumptions](outputs/launch_calibration/README.md)
+for the dimensions, a video comparison and the limits of the force estimate.
+
+### Automatic shooting
+
+Run `./launch.sh viewer --auto-shoot` or enable **Auto shoot (red lane)**.
+Keep **live preview** enabled at the calibrated 1280×720 resolution. The
+controller looks for a ball in the cup and a current red-rim observation
+with a velocity estimate. It forecasts the hoop at the descending crossing
+time computed from the actual shot, about 362 ms for the reference. The
+lateral gate uses half the radial clearance. The moving-hoop test scores
+at 30 Hz and clips the rim at 10 Hz for the same starting phase. Predictions
+can be unreliable near reversals. Space pauses the simulation and reset
+starts a fresh score.
+
+Both modes check the moving rim band and a box around the backboard at
+intervals of at most 0.5 ms during flight. A clean pass requires the entire
+ball to clear the band. A contact ends the attempt. After a clean pass the
+simulation guides the ball toward the net outlet and reloads automatically.
+Bounces, spin, air drag and net deformation are unmodeled. Without the rig,
+the manual press is illustrative and automatic mode releases immediately.
+With the rig, both modes wait until the simulated cam releases the lever.
+
 ### Viewer controls
 
 | Input | Action |
 |---|---|
 | Left drag / right drag / scroll | Orbit / pan / zoom |
 | W A S D, Q E (Shift = faster) | Fly the view camera |
-| 1–8, R, V | Preset views, reset view, jump to the webcam's viewpoint |
+| 1–9, R, V | Preset views, reset view, jump to the webcam's viewpoint |
+| L | Press and launch in manual mode |
 | Space, `.` | Pause/resume, single step |
 | F, G, H | Toggle webcam frustum, label overlay, GUI |
-| L | Fire the launcher (mechanism fitted) |
 
 The side panel controls hoop motion, the webcam (resolution, field of view,
 distortion, pose, sensor settings), lighting and environment randomisation,
@@ -148,35 +202,55 @@ Motion is a function of time, so it doesn't depend on frame rate.
 
 ## Servo launcher drive
 
-The launcher and base follow photos of the real unit (`../fabrication/dimensions.md`).
-`mechanism.enabled` in `product.yaml`, or `./launch.sh mechanism`, adds the printed
-parts and both servos from `../fabrication` to the launchers listed in `mechanism.sides`.
+Run `./launch.sh mechanism --practice` for a stationary red hoop, or
+`./launch.sh mechanism` for the moving hoop. Press **L** for one shot.
+Use **2** for the front, **7** for flight, **8** for the drive and **9**
+for a close side view. **H** hides the interface. The servo panel lets
+you inspect the cam, nose and mount. Disable **Manual shots** to cycle
+the mechanism by itself. The rig is optional, so `./launch.sh viewer --practice`
+still gives the hand-pressed reference without risers.
 
-It is **off by default** because the drive raises the game 45 mm: the hoops, every camera
-view and every label move with it. Turn it on for training data once the real game is raised.
+| Model quantity | Hand-pressed reference | Fitted red rig |
+|---|---:|---:|
+| Swivel to rim along lane | 230 mm | 230 mm |
+| Rim above table | 170 mm | 215 mm |
+| Ball center at release above table | 64.7 mm | 106.3 mm |
+| Release to descending rim height | 361.9 ms | 359.6 ms |
+| Estimated mean force on a 3 g ball | 0.835 N | 0.937 N |
+
+The fitted assembly lifts the game by 45 mm. The measured court, tower,
+rim and swivel positions are shared. The fitted deck, pod, lever and tab
+heights come from the CAD export in `assets/mechanism/mechanism.json` so
+the surfaces match the cam tables. This puts the ball center about 3.4 mm
+lower relative to the rim than in the hand-pressed reference. The default
+S12 cam travels from −59° to release at −7° at 150°/s. The resulting
+346.7 ms delay plus 359.6 ms in flight gives **706.2 ms from command
+to rim height**. The yaw at separation sets the flight direction.
+
+The same release velocity is assumed for both configurations. The fitted
+force estimate uses the modeled 11.0 mm tab travel and 7.87 mm ball path.
+The cam tables describe rigid motion. They cannot establish how flex or
+servo torque changes velocity. Neither timing nor force has been measured
+on the physical rig.
 
 ```python
-sim = Simulation(overrides={"product": {"mechanism": {"enabled": True}}})
-launcher = sim.launchers["red"]
-launcher.aim(12)        # degrees, limited to +-30
-launcher.fire()         # press, release, turn back
-sim.step(1 / 60)        # both servos move independently
-launcher.set_adjust({"fz": -2, "fx": 1}, nose="L18")   # move the firing servo on its slots, swap the nose
+from simulation.sim import Simulation
+
+sim = Simulation(with_renderer=False, overrides={"product": {"mechanism": {"enabled": True}}})
+sim.set_manual_position(0)
+sim.set_shooting(True)
+sim.shot.release(sim.t)
+sim.step(1)
+print(sim.shot.last_result, sim.launchers["red"].state.shots)
 ```
 
-The printed mount is adjustable, and so is the model. `mechanism.adjust` in `product.yaml`
-(and the viewer's "Mount adjusters" sliders) sets the firing servo position `fx`/`fy`/`fz`,
-the yaw servo position `yx`/`yy` and the yaw beam spacer, in mm, within the printed slot
-ranges. `mechanism.nose` picks S12, M15 or L18. The cam tables cover every nose and every
-`fx`/`fz` on a 1 mm grid. A setting that never releases the modelled lever, or presses past
-its travel, is reported as not usable.
-
-The motion is quasi-static: the lever follows the cam profile and springs back at once.
-Spring force, servo torque and ball flight are not simulated.
-
-`.venv/bin/python scripts/check_mechanism.py` measures overlaps between the drive and the
-launcher over yaw, firing and return, for every nose and both ends of every adjuster.
-After changing a part, run `fabrication/cad/export_sim.py` to refresh `assets/mechanism`.
+The printed mount settings in `configs/product.yaml` select fitted sides,
+nose, servo rates, slot positions and spacer thickness. The cam tables
+sample the horizontal and vertical slots on a 1 mm grid. Settings with
+excess travel or no release block a simulated ball launch. Run
+`.venv/bin/python scripts/check_mechanism.py` to check the configured
+setup, CAD nominal pose, nose variants and slot extremes. The script
+reports unusable settings separately from interference in usable ones.
 
 ### Yaw marker and webcam placement
 
@@ -185,27 +259,21 @@ bolted to the firing gantry, tilted 35° toward the player. It turns with the la
 webcam can measure yaw. In the semantic render it is `aruco_marker` (30) and its quiet zone is
 `aruco_quiet` (31). Its pose in the launcher frame is in `assets/mechanism/mechanism.json` → `marker`.
 
-The default webcam pose in `configs/camera.yaml` came out of `scripts/camera_study.py`. Every
-combination below was rendered and checked for occlusion, pixel size and viewing angle:
-
-- 13 candidate poses;
-- 3 hoop positions;
-- 7 yaw angles;
-- 4 cam states;
-- ball in the cup or not.
-
-The chosen pose is 0.40 m above the table behind the red end, at (0.66, 0, 0.40) m. It sees the
-rim and the marker together in 100 % of the cases; the old low pose managed 52 %. With the
-mechanism off it still frames the hoop.
+The fitted assembly uses the oblique `mechanism_pose` in `configs/camera.yaml`
+so the raised marker deck leaves the loaded ball visible near zero yaw.
+The red player view remains available with **2**. Camera overrides take
+precedence. Use `./launch.sh mechanism --auto-shoot` for the simulator's
+existing 1280×720 tracking pipeline with the cam delay included. Its
+cup window is calibrated for the centered launcher. The marker yaw study
+is separate from the automatic controller. A moving hoop can change
+direction during the longer forecast, so a release can still miss.
 
 | Script | What it does | Output |
 |---|---|---|
 | `scripts/camera_study.py` | study, marker size/tilt comparison, annotated views | `outputs/camera_study/` |
 | `scripts/camera_overview.py` | where the camera sits | `outputs/camera_study/placement_overview.png` |
-| `scripts/marker_yaw_check.py` | recovers yaw from the detected marker by two methods; shows that raw image rotation is not yaw | `outputs/marker_yaw/` |
+| `scripts/marker_yaw_check.py` | compares three marker-based yaw estimates with ground truth | `outputs/marker_yaw/` |
 | `scripts/make_marker_pdf.py` | printable marker | `../fabrication/marker/` |
-
-Method details and results are in `../fabrication/DESIGN_REVIEW.md`, section 9.
 
 ## Datasets and evaluation
 

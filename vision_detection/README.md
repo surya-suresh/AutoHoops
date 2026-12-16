@@ -40,8 +40,16 @@ ball detections. Check **Vision masks** to show the binary **Hoop mask** and
 The default 1280×720 webcam frames the red rim and the balls beside the
 launcher. Both live workflows default to `config_sim.json`, with a red-rim search region
 and ball color, size, and circularity filters calibrated against the court
-print. The tracker follows one visible resting ball. Testing shots in the
-simulator requires an animated ball trajectory.
+print. The tracker follows one visible resting ball in the default scene.
+
+To shoot automatically, run `./autohoops-sim/launch.sh viewer --auto-shoot --masks`.
+The viewer loads the red cup and uses the `shooting` settings in
+`config_sim.json` to search the flight path. When the periodic fit is unavailable,
+it estimates hoop velocity from at least three measurements in the last 0.24 s.
+It waits for a ball in the cup
+and an aligned hoop forecast, then releases and arms the vision crossing
+estimator. The viewer reports a separate geometric make or miss from the
+simulation. See [automatic shooting](../autohoops-sim/README.md#automatic-shooting).
 
 For a separate vision window with masks and a log, start the simulator in one
 terminal.
@@ -155,6 +163,6 @@ Valid=1 only when hoop directly observed and velocity initialized. Valid=0 means
 4. Integrate state with simulation on laptop, then Pico telemetry and a separately reviewed scheduler. Log command, IR release/score events, and timestamps. Retain random, reactive IR, predictive, and adaptive predictive baselines as in milestone.
 5. Report detection coverage, pixel/physical error, prediction error vs horizon, timing jitter, and makes/trials with repeated runs. Use the same launch conditions for all controllers. Compare valid samples and failed tracking separately. `evaluate.py` is only for synthetic truth logs.
 
-Known limitations: no real hardware footage was supplied; default thresholds, assumed marker, offsets, period range, nominal 0.35 s horizon and filter gains are starting values, not measurements. This sequential capture loop can accumulate camera/backend buffers; for tighter timing, switch to a latest-frame capture thread or hardware timestamps, measure latency with IR/LED events and validate exposure. The sinusoidal fit runs every 0.2 s and can cause processing spikes. If the hoop rotates, depth changes, or motion is not sinusoidal, use Surya's dynamics and geometric calibration. No autonomous launch or adaptation is enabled.
+Known limitations: no real hardware footage was supplied; default thresholds, assumed marker, offsets, period range, nominal 0.35 s horizon and filter gains are starting values, not measurements. This sequential capture loop can accumulate camera/backend buffers; for tighter timing, switch to a latest-frame capture thread or hardware timestamps, measure latency with IR/LED events and validate exposure. The sinusoidal fit runs every 0.2 s and can cause processing spikes. If the hoop rotates, depth changes, or motion is not sinusoidal, use Surya's dynamics and geometric calibration. Automatic release is available in the simulator viewer. The physical webcam workflow provides perception data to the Pico.
 
 OpenCV references: https://docs.opencv.org/4.x/da/d97/tutorial_threshold_inRange.html and https://docs.opencv.org/4.x/d4/d15/group__videoio__flags__base.html

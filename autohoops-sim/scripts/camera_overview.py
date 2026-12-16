@@ -12,8 +12,6 @@ import numpy as np
 import cv2
 from simulation.sim import Simulation
 from simulation.camera import SimulatedCamera
-from simulation.camera_model import CameraModel
-from simulation.config import load_yaml
 
 OUT = ROOT / "outputs" / "camera_study"
 
@@ -21,7 +19,7 @@ OUT = ROOT / "outputs" / "camera_study"
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     sim = Simulation(overrides={"product": {"mechanism": {"enabled": True}, "balls": {"in_cup": ["red"]}}})
-    web = CameraModel.from_config(load_yaml(ROOT / "configs" / "camera.yaml"))
+    web = SimulatedCamera(sim=sim, mode="external", ground_truth=False).model
     W, H = web.width, web.height
     rays = web.undistort_pixels(np.array([[0, 0], [W - 1, 0], [W - 1, H - 1], [0, H - 1]], float))
     far = [web.position + web.R_wc @ (np.array([x, y, 1.0]) * .32) for x, y in rays]
