@@ -4,21 +4,31 @@
     "dictionary": "DICT_4X4_50", "id": 7, "size_m": 0.036,
     "tilt_deg": 35, "center_m": [0.0704, 0.020, 0.142844],
     "min_side_px": 24, "max_error_px": 3.0, "max_yaw_deg": 37,
-    "max_gap_s": 0.12,
+    "max_gap_s": 0.12, "rate_window_s": 0.10,
+    "cup": {
+      "red_hsv_low": [165, 65, 45], "red_hsv_high": [7, 255, 255],
+      "sample_radius_fraction": 0.65,
+      "loaded_min_orange": 0.45, "loaded_max_red": 0.45,
+      "empty_max_orange": 0.23, "empty_min_red": 0.55
+    },
+    "lever": {
+      "press_deg": 3, "release_deg": 1,
+      "min_edge_score": 75, "min_score_span": 20
+    },
     "zero_corners_px": null
   },
   "references": {
     "court": {"id": 9, "center_m": [-0.1461, 0.025, 0.022459], "tilt_deg": 4.2856},
     "backboard": {"id": 8, "center_m": [-0.2683, 0, 0.200], "tilt_deg": 90},
     "rim_center_m": [-0.230, 0, 0.170], "max_offset_m": 0.044,
-    "max_error_px": 2.0
+    "max_error_px": 2.0, "rate_window_s": 0.10
   },
   "hoop": {"rim": true, "hsv_low": [170, 105, 60], "hsv_high": [8, 255, 255],
     "min_area": 350, "max_area": 35000, "min_circularity": 0.10,
     "roi": null, "offset_px": [0, 0], "rim_band_offset_fraction": 0.035,
     "min_white": 0.36, "min_white_value": 125, "gate_px": 85, "max_gap_s": 0.15, "alpha": 0.9, "beta": 0.4},
   "ball": {"hsv_low": [9, 120, 85], "hsv_high": [16, 255, 255], "min_area": 260, "max_area": 2300, "min_circularity": 0.6, "roi": null, "offset_px": [0, 0], "gate_px": 75, "max_gap_s": 0.15, "alpha": 0.85, "beta": 0.20},
-  "prediction": {"period_min_s": 0.7, "period_max_s": 6.0, "history_s": 15.0, "fit_interval_s": 0.2, "max_rmse_px": 8.0, "max_horizon_s": 1.0, "horizon_s": 0.35},
+  "prediction": {"fit_sinusoid": false, "period_min_s": 0.7, "period_max_s": 6.0, "history_s": 15.0, "fit_interval_s": 0.2, "max_rmse_px": 8.0, "max_horizon_s": 1.0, "horizon_s": 0.35},
   "shot": {"max_duration_s": 2.0, "max_pair_gap_s": 0.12, "min_relative_down_speed_px_s": 30.0},
   "serial": {"baud": 115200, "rate_hz": 10}
 }

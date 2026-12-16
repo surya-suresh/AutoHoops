@@ -24,19 +24,25 @@ def hsv_mask(hsv, cfg):
 
 
 def color_mask(hsv, cfg):
+    roi = cfg.get('roi')
+    if roi is not None:
+        x,y,w,h = map(int, roi)
+        H,W = hsv.shape[:2]
+        if x < 0 or y < 0 or w <= 0 or h <= 0 or x+w > W or y+h > H:
+            raise ValueError('ROI must lie inside actual frame dimensions')
+        # Opening and closing each apply two 3x3 operations. Keep the four
+        # pixels of context that can affect a result at the crop boundary.
+        left, top = max(0, x-4), max(0, y-4)
+        hsv = hsv[top:y+h+4, left:x+w+4]
     mask = hsv_mask(hsv, cfg)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3,3))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-    if cfg.get('roi') is not None:
-        x,y,w,h = map(int, cfg['roi'])
-        H,W = mask.shape
-        if x < 0 or y < 0 or w <= 0 or h <= 0 or x+w > W or y+h > H:
-            raise ValueError('ROI must lie inside actual frame dimensions')
-        restricted = np.zeros_like(mask)
-        restricted[y:y+h,x:x+w] = mask[y:y+h,x:x+w]
-        mask = restricted
-    return mask
+    if roi is None:
+        return mask
+    restricted = np.zeros((H,W), np.uint8)
+    restricted[y:y+h,x:x+w] = mask[y-top:y+h-top,x-left:x+w-left]
+    return restricted
 
 
 def detect(hsv, cfg, expected=None, *, background=None):

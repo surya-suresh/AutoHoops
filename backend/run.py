@@ -1,145 +1,285 @@
-"""Run a vision controller from the project root with python -m backend.run."""
+"""Camera, four-state controller and dashboard. Defaults to a mock Pico."""
 import argparse
-import importlib
 import json
+import math
 from pathlib import Path
-import sys
+from threading import Event, Thread
 import time
 
-from .host import CamPolicy, DryRun, PixelPolicy, RailPolicy, SerialLink, VisionController
+from .config import load_config, make_policy, validate, vision_config, vision_module
+from .dashboard import dashboard
+from .session import RunLog, Session
+from .stream import LiveVision, Observation
+from .transport import DryRun, SerialLink
 
 
 def options(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     src = p.add_mutually_exclusive_group()
-    src.add_argument("--source", default="0", help="Webcam index, video file or sim:autohoops_cam")
-    src.add_argument("--states", type=Path, help="Replay vision_state JSONL")
-    cfg = p.add_mutually_exclusive_group()
-    cfg.add_argument("--config", type=Path, help="Calibration from vision_detection/calibrate.py")
-    cfg.add_argument("--sim-rig", action="store_true", help="Use simulated rig calibration")
-    p.add_argument("--center-px", type=float, help="Pixel policy zero-yaw impact x")
-    p.add_argument("--px-per-degree", type=float, help="Signed pixel policy slope")
-    p.add_argument("--policy", help="cam for the measured motion or module:callable for a custom policy")
-    p.add_argument("--horizon-s", type=float, default=.706, help="Command to rim crossing in seconds")
-    p.add_argument("--arm-once", action="store_true", help="Dry runs only, arm on the first usable frame")
-    p.add_argument("--port", help="Connect to the physical Pico USB serial port")
-    p.add_argument("--show", action="store_true", help="Preview camera and enable A/S/Q keys")
+    src.add_argument("--source", help="Webcam index, video file or sim:autohoops_cam")
+    src.add_argument("--states", type=Path, help="Replay vision_state or backend JSONL")
+    config = p.add_mutually_exclusive_group()
+    config.add_argument("--config", type=Path, help="Physical camera calibration from calibrate.py")
+    config.add_argument("--sim-rig", action="store_true", help="Use simulated rig calibration")
+    p.add_argument("--control-config", type=Path, help="Full or partial backend/config.json override")
+    p.add_argument("--print-config", action="store_true", help="Print effective settings without opening devices")
+    p.add_argument("--log-dir", type=Path, help="Save config, frame log and summary below this folder")
+    p.add_argument("--center-px", type=float)
+    p.add_argument("--px-per-degree", type=float)
+    p.add_argument("--policy", help="cam (default), rail, pixel, or Python module:callable")
+    p.add_argument("--horizon-s", type=float, help="Command to rim crossing in seconds")
+    p.add_argument("--arm-once", action="store_true", help="Mock only, request once on a confirmed ball")
+    p.add_argument("--port", help="Physical Pico USB serial port, requires a calibrated live camera")
+    p.add_argument("--show", action="store_true", help="Show dashboard with A/S/R/Q controls")
     args = p.parse_args(argv)
-    if args.port and (not args.config or args.states or args.arm_once or not args.source.isdecimal()):
+    webcam = args.source is None or args.source.isdecimal()
+    if args.port and (not args.config or args.states or args.arm_once or not webcam):
         p.error("Physical control requires --config, a camera index and manual arming")
-    if args.sim_rig and not args.states and args.source.isdecimal():
+    if args.sim_rig and not args.states and webcam and not args.print_config:
         p.error("Use --sim-rig with a simulation stream, video or --states")
     if (args.center_px is None) != (args.px_per_degree is None):
         p.error("Supply both --center-px and --px-per-degree")
-    if not 0 < args.horizon_s <= 1:
+    if args.center_px is not None and args.policy not in (None, "pixel"):
+        p.error("Pixel calibration cannot be combined with a different policy")
+    if args.horizon_s is not None and not 0 < args.horizon_s <= 1:
         p.error("Use a horizon in (0, 1] seconds")
     return args
 
 
-def observations(args, cfg, vision):
+def configure(args):
+    sim = args.sim_rig or (args.source or "").startswith("sim:")
+    profile = "sim" if sim else "physical"
+    cfg = load_config(profile, args.control_config)
+    if args.policy or args.center_px is not None:
+        cfg["prediction"]["policy"] = args.policy or "pixel"
+    if args.horizon_s is not None:
+        cfg["prediction"]["horizon_s"] = args.horizon_s
+    if args.source is None:
+        args.source = str(cfg["camera"]["device"])
+    elif args.source.isdecimal():
+        cfg["camera"]["device"] = int(args.source)
+    validate(cfg)
+    v = vision_config(cfg, sim, args.config)
+    if args.port and not (v["camera"].get("matrix") and v["camera"].get("distortion")):
+        raise ValueError("Calibrate the lens before connecting a Pico")
+    return dict(control=cfg, vision=v, profile=profile, source=str(args.states or args.source),
+                hardware=bool(args.port), center_px=args.center_px, px_per_degree=args.px_per_degree)
+
+
+class Operator:
+    """The UI signals intent. Only the control worker opens a command ticket."""
+
+    def __init__(self, max_age_ms):
+        self.quit, self.stop, self.reset, self.launch = Event(), Event(), Event(), Event()
+        self.max_age_s = max_age_ms / 1000
+        self.requested_at = None
+
+    def key(self, key):
+        if key in (ord("q"), 27):
+            self.quit.set()
+        elif key == ord("s"):
+            self.stop.set()
+        elif key == ord("r"):
+            self.reset.set()
+        elif key == ord("a"):
+            self.requested_at = time.monotonic()
+            self.launch.set()
+
+    def take(self):
+        if self.stop.is_set() or self.quit.is_set():
+            self.launch.clear()
+            self.reset.clear()
+            self.stop.clear()
+            return "stop"
+        if self.reset.is_set():
+            self.launch.clear()
+            self.reset.clear()
+            return "reset"
+        if self.launch.is_set():
+            self.launch.clear()
+            if time.monotonic() - self.requested_at <= self.max_age_s:
+                return "launch"
+        return None
+
+
+def press_allowed(op, stream, item, controller, shared):
+    """Check again after the blocking USB ticket exchange."""
+    if (op.stop.is_set() or op.quit.is_set() or stream.error or stream.raw.closed
+            or (not shared and (time.monotonic() - item.read_s)*1000 > controller.max_age_ms)):
+        return False
+    latest = stream.latest
+    if latest is item:
+        return True
+    if latest is None:
+        return False
+    state = latest.state
+    launcher = state.get("launcher") or {}
+    yaw = launcher.get("yaw_deg")
+    return (state.get("schema") == 2 and 0 < latest.t_s - item.t_s <= controller.max_age_ms / 1000
+            and (state.get("rig") or {}).get("status") == "tracked"
+            and (state.get("hoop") or {}).get("observed") is True
+            and launcher.get("status") == "tracked" and launcher.get("lever") == "rest"
+            and launcher.get("ball_in_cup") is True and type(yaw) in (int, float)
+            and math.isfinite(yaw) and abs(yaw - controller.target) <= controller.pid.tolerance)
+
+
+def show(vision, op, snapshot):
+    if snapshot:
+        item, game, metrics = snapshot
+        if item.image is not None:
+            image = dashboard(item.image, item.state, game, metrics, vision.draw)
+            vision.cv2.imshow("AutoHoops", image)
+    key = vision.cv2.waitKey(1) & 255
+    if key == ord("a") and (not snapshot or snapshot[1]["game_state"] != "ball_in"
+                            or snapshot[2].get("stale")):
+        return
+    op.key(key)
+
+
+def run_live(camera, pipeline, shared, session, vision, preview_fps):
+    op = Operator(session.controller.max_age_ms)
+    errors = []
+    controller = session.controller
+
+    def control(stream):
+        try:
+            while not op.quit.is_set():
+                item = stream.observations.take(.01)
+                if stream.error:
+                    raise stream.error
+                if item is None:
+                    if stream.observations.closed:
+                        break
+                    if op.stop.is_set():
+                        op.take()
+                        session.auto_request = False
+                        controller.cancel()
+                    if not shared:
+                        session.tick(time.monotonic())
+                    continue
+                session.link.press_guard = lambda: press_allowed(op, stream, item, controller, shared)
+                now = item.t_s if shared else time.monotonic()
+                session.sample(item, now, stream.stats(), op.take())
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            op.quit.set()
+            session.last = controller.cancel()
+
+    with LiveVision(camera, pipeline, shared=shared) as stream:
+        owner = Thread(target=control, args=(stream,), name="controller")
+        owner.start()
+        try:
+            if preview_fps:
+                while not op.quit.wait(1 / preview_fps):
+                    show(vision, op, session.display)
+            else:
+                while not op.quit.wait(.1):
+                    pass
+        finally:
+            op.quit.set()
+            owner.join()
+        if errors:
+            raise errors[0]
+        if stream.error:
+            raise stream.error
+        return stream.stats()
+
+
+def replay(args, v, vision):
+    """Keep source timestamps and every frame. No wall-clock freshness checks."""
     if args.states:
         with args.states.open() as source:
-            for line in source:
-                state = json.loads(line)
-                yield state, state["t_s"], None
+            for i, line in enumerate(source):
+                row = json.loads(line)
+                state = row.get("vision", row)
+                read = time.monotonic()
+                yield Observation(i, state["t_s"], read, None, state, read)
         return
-    cfg["prediction"]["horizon_s"] = args.horizon_s
-    pipeline = vision.VisionPipeline(cfg)
-    simulated = args.source.startswith(vision.SIM_SOURCE_PREFIX)
-    camera, live = vision.open_source(args.source, cfg)
-    previous = -1
+    pipeline = vision.VisionPipeline(v)
+    camera, _ = vision.open_source(args.source, v)
     try:
+        fps = camera.get(vision.cv2.CAP_PROP_FPS) or v["camera"]["fps"]
+        previous = -1
+        i = 0
         while True:
-            ok, frame = camera.read(timeout_s=.1) if simulated else camera.read()
+            ok, frame = camera.read()
             if not ok:
-                if simulated and camera.isOpened():
-                    continue
                 break
-            if simulated:
-                t = camera.timestamp
-                if t == previous:
-                    continue
-            elif live:
-                t = time.monotonic()
-            else:
-                t = camera.get(vision.cv2.CAP_PROP_POS_MSEC) / 1000
-            previous = t
+            read = time.monotonic()
+            t = camera.get(vision.cv2.CAP_PROP_POS_MSEC) / 1000
+            if t <= previous:
+                t = previous + 1 / fps
             state, _ = pipeline.process(frame, t)
-            yield state, time.monotonic() if live and not simulated else t, frame
+            yield Observation(i, t, read, frame, state, time.monotonic())
+            previous = t
+            i += 1
     finally:
         camera.release()
 
 
 def main(argv=None):
     args = options(argv)
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vision_detection"))
-    import vision
-    cfg = json.loads(args.config.read_text()) if args.config else vision.rig_config(
-        simulated=args.sim_rig or args.source.startswith(vision.SIM_SOURCE_PREFIX))
-    if args.policy == "cam":
-        policy = CamPolicy(args.horizon_s)
-    elif args.policy:
-        module, name = args.policy.split(":")
-        policy = getattr(importlib.import_module(module), name)
-    elif args.center_px is not None:
-        policy = PixelPolicy(args.center_px, args.px_per_degree, args.horizon_s)
-    else:
-        if not cfg["camera"].get("matrix"):
-            raise SystemExit("Rail mode needs a calibrated --config or --sim-rig")
-        policy = RailPolicy(cfg["camera"], args.horizon_s)
-
-    port = controller = None
-    frames = commands = 0
-    source = observations(args, cfg, vision)
+    effective = configure(args)
+    if args.print_config:
+        print(json.dumps(effective, indent=2, allow_nan=False))
+        return
+    vision = vision_module()
+    cfg, v = effective["control"], effective["vision"]
+    policy = make_policy(cfg, v, args.center_px, args.px_per_degree)
+    preview = cfg["logging"]["preview_fps"] if args.show or args.port else 0
+    com = cfg["communication"]
+    port = session = link = None
+    stats = {}
+    log = RunLog(effective, args.log_dir)
     try:
         if args.port:
             import serial
-            port = serial.Serial(args.port, 115200, timeout=.08, write_timeout=.05)
+            timeout = com["ack_timeout_ms"] / 1000
+            port = serial.Serial(args.port, com["baud"], timeout=timeout, write_timeout=timeout)
             link = SerialLink(port)
-            print("Physical Pico connected. A arms one cycle, S stops, Q quits.")
+            if link.status() != "idle":
+                raise RuntimeError("Pico has not finished parking. Wait for idle before starting.")
+            print("Pico connected. A requests one cycle, S cancels, R resets faults, Q quits.")
         else:
             link = DryRun()
             print("Dry run with mock servos")
-        controller = VisionController(link, policy)
-        for state, now, frame in source:
-            frames += 1
-            launcher = state.get("launcher") or {}
-            hoop = state.get("hoop") or {}
-            if (args.arm_once and launcher.get("status") == "tracked"
-                    and launcher.get("ball_in_cup") is True and launcher.get("lever") == "rest"
-                    and hoop.get("observed")
-                    and (state.get("rig") or {}).get("status") == "tracked"
-                    and (args.policy or (hoop.get("velocity_ready") and state.get("prediction")))):
-                controller.arm()
-                args.arm_once = False
-            before = controller.phase
-            phase = controller.update(state, now)
-            if phase != before:
-                print(f"{state['t_s']:.3f}s   {phase}   target {controller.target}", flush=True)
-                commands += int(phase == "pressing")
-            if frame is not None and (args.show or port):
-                image = vision.draw(frame.copy(), state, show_diagnostics=False)
-                vision.cv2.putText(image, f"{phase}   A arm once   S stop   Q quit", (10, 25),
-                                   vision.cv2.FONT_HERSHEY_SIMPLEX, .6, (0, 255, 255), 2)
-                vision.cv2.imshow("AutoHoops backend", image)
-                key = vision.cv2.waitKey(1) & 255
-                if key in (ord("q"), 27):
-                    break
-                if key == ord("a"):
-                    controller.arm()
-                if key == ord("s"):
-                    controller.stop()
+        session = Session(link, policy, cfg, log, bool(args.port), args.arm_once)
+        shared = args.source.startswith(vision.SIM_SOURCE_PREFIX)
+        if not args.states and (shared or args.source.isdecimal()):
+            pipeline = vision.VisionPipeline(v)
+            camera, _ = vision.open_source(args.source, v)
+            if not shared:
+                print("Camera mode", *(camera.get(p) for p in (vision.cv2.CAP_PROP_FRAME_WIDTH,
+                      vision.cv2.CAP_PROP_FRAME_HEIGHT, vision.cv2.CAP_PROP_FPS)))
+            stats = run_live(camera, pipeline, shared, session, vision, preview)
+        else:
+            op = Operator(session.controller.max_age_ms)
+            source = replay(args, v, vision)
+            try:
+                for item in source:
+                    session.sample(item, item.t_s, action=op.take())
+                    if preview and item.image is not None:
+                        show(vision, op, session.display)
+                        if op.quit.is_set():
+                            break
+            finally:
+                source.close()
     finally:
         try:
-            if controller:
-                controller.stop()
+            if link and not link.faulted:
+                link.stop()
         finally:
             if port:
                 port.close()
-            source.close()
-            if args.show or port:
+            if preview:
                 vision.cv2.destroyAllWindows()
-    print(f"{frames} frames, {commands} accepted press commands")
+            if session:
+                stats.update(session.summary())
+            log.close(stats)
+            if log.path:
+                print("Log", log.path)
+    print(json.dumps(stats, indent=2))
 
 
 if __name__ == "__main__":

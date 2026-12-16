@@ -137,6 +137,42 @@ class RigTests(unittest.TestCase):
         self.assertEqual(track.phase(6, .4), 'press')
         self.assertEqual(track.phase(0, .7), 'rest')
 
+    def test_adjustable_cup_and_lever_thresholds_and_legacy_defaults(self):
+        cfg = calibrated_fixture()
+        pose = RigPose(cfg)
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        center = tuple(np.rint(pose.project(BALL, 0)[0]).astype(int))
+        radius = round(pose.K[0, 0] * BALL_R / (pose.R[2] @ BALL[0] + pose.pivot[2]))
+        cv2.circle(frame, center, radius, (30, 125, 245), -1)
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        marker = cfg['launcher']
+        marker['cup']['red_hsv_low'] = [0, 65, 45]
+        marker['cup']['red_hsv_high'] = [25, 255, 255]  # ambiguous colors
+        self.assertEqual(read_lever(frame, hsv, pose, 0, cfg['ball'], marker), (None, None, None))
+        marker.pop('cup')
+        marker['lever'].update(press_deg=5, release_deg=2, min_edge_score=1e6)
+        self.assertEqual(read_lever(frame, hsv, pose, 0, cfg['ball'], marker), (None, None, None))
+        track = LauncherTracker(cfg)
+        self.assertEqual([track.phase(a, i/30) for i, a in enumerate([3, 5, 2])],
+                         ['rest', 'press', 'release'])
+        marker.pop('lever')
+        marker.pop('rate_window_s')
+        cfg['references'].pop('rate_window_s')
+        self.assertEqual(LauncherTracker(cfg).phase(3, 0.), 'press')
+        self.assertEqual(read_lever(frame, hsv, pose, 0, cfg['ball'], marker)[:2], (True, 0.))
+
+    def test_invalid_cup_and_lever_settings_fail_at_startup(self):
+        for group, setting in [('cup', {'sample_radius_fraction': 0}),
+                               ('cup', {'loaded_min_orange': .2}),
+                               ('cup', {'red_hsv_low': [200, 10, 5]}),
+                               ('lever', {'press_deg': 1}),
+                               ('lever', {'min_score_span': -3})]:
+            with self.subTest(setting=setting):
+                cfg = rig_config()
+                cfg['launcher'][group].update(setting)
+                with self.assertRaises(ValueError):
+                    VisionPipeline(cfg)
+
     def test_lens_and_zero_calibration(self):
         cfg = rig_config()
         with self.assertRaises(ValueError):

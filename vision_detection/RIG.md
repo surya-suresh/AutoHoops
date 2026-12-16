@@ -127,12 +127,34 @@ with positive Z away from the camera.
 | `rig.status` | `tracked` for all three, `partial` if the court is visible but one or both moving tags are missing, `missing` without the court, `uncalibrated` without usable lens data or `rejected` for a bad fit. Unobservable transforms are null. |
 | `rig.corners_px`, `rig.error_px` | Decoded black corners keyed by ID and RMS reprojection error. |
 | `rig.yaw_deg`, `rig.hoop_offset_m` | Rotation about +Z and signed rail displacement along +Y. The relative transform is inverse(`T_base_launcher`) × `T_base_rim`. |
+| `rig.hoop_velocity_m_s`, `launcher.yaw_rate_deg_s` | Measured slopes on the camera clock. Each needs at least three samples over a short window and clears after loss. |
 | `hoop` | Filtered rim center `x_px`, `y_px` and velocity `vx_px_s`, `vy_px_s`. Wait for `velocity_ready`. During a brief gap `observed` is false and the position coasts. After 150 ms the track expires. |
 | `launcher.status` | `missing` for no usable unique tag, `uncalibrated` for corners only, `rejected` for an implausible fit and `tracked` for accepted base pose. |
 | `launcher.pivot_camera_m`, `marker_camera_m`, `yaw_deg` | Fixed rotation center from the court or zero view, current marker center and signed yaw around the upright axis relative to zero. `error_px` is the RMS corner residual. |
 | `launcher.cup_px`, `ball_in_cup` | Projected cup center and occupancy. True means loaded, false means empty and null means uncertain. The separate `ball` track can follow a loose ball. |
 | `launcher.lever_deg`, `lever` | Estimated depression in one-degree steps from 0 to 7, and `rest`, `press`, `release` or `unknown`. A press starts at 3° and the first observed return to 1° or less reports release for one frame. |
+| `launcher.last_release_t_s` | Capture time of the latest observed return, initially null. The controller accepts only a release after its current press. |
 | `prediction`, `shot` | Existing hoop prediction and optional manually armed crossing estimate. A lever release alone cannot confirm a ball left the cup or scored. |
+
+## Tune the observations
+
+Edit [config_rig.json](config_rig.json) before calibration or the corresponding
+sections of the saved camera file afterward. The [host settings](../backend/config.json)
+control frame rate, occupancy debounce and yaw settling independently.
+
+- `ball.hsv_low/high` control the orange sample inside the projected cup.
+  `launcher.cup` sets the red HSV bounds, sample radius and occupancy
+  thresholds. Defaults require at least 45% orange and less than 45% red
+  for a seated ball. Below 23% orange with at least 55% red indicates an
+  empty cup. Ambiguous color or poor edge evidence yields unknown.
+- `launcher.lever` controls edge contrast, score separation and independent
+  press and release angle thresholds. Keep release below press.
+- `launcher.rate_window_s` and `references.rate_window_s` default to 0.10 s.
+  Increase the window for steadier rates at the cost of response time.
+  The PID uses its own filtered derivative of measured yaw.
+- Tighten `hoop.roi` and `ball.roi` around the full paths to reduce image
+  processing cost. Keep the rim visible at both ends. The rig profile
+  skips the optional sinusoid fit by default.
 
 ## Check the hardware
 

@@ -3,7 +3,8 @@ import math
 from pathlib import Path
 import time
 
-from .pico.controller import Controller, Protocol, MAX_AGE_MS, MAX_YAW_DEG
+from .pico.controller import MAX_AGE_MS, MAX_YAW_DEG
+from .transport import DryRun, MockServos, SerialLink  # original public imports
 
 
 def forecast_x(state, horizon_s):
@@ -41,10 +42,12 @@ class RailPolicy:
         if self.K.shape != (3, 3) or not 0 < horizon_s <= 1:
             raise ValueError("Check lens calibration and forecast horizon")
         self.horizon = horizon_s
+        self.predicted_offset_m = None
 
     def __call__(self, state):
         import cv2
         import numpy as np
+        self.predicted_offset_m = None
         x = forecast_x(state, self.horizon)
         rig = state.get("rig")
         if x is None or not rig or rig.get("status") != "tracked":
@@ -63,6 +66,7 @@ class RailPolicy:
         if abs(dx) < 3:  # too little horizontal motion to invert reliably
             return None
         lateral = rim[1, 3] + (x - state["hoop"]["x_px"]) * .02 / dx
+        self.predicted_offset_m = float(lateral)
         if abs(lateral) > .044:
             return 0., False
         return math.degrees(math.atan2(-lateral, -rim[0, 3])), True
@@ -71,20 +75,27 @@ class RailPolicy:
 class CamPolicy:
     """Estimate the phase of the measured cam from recent board observations."""
 
-    def __init__(self, horizon_s=.706):
+    def __init__(self, horizon_s=.706, *, period_s=2.831, max_fit_error_m=.004, max_spread_m=.008):
         import numpy as np
         csv = Path(__file__).resolve().parents[1] / "autohoops-sim/configs/hoop/cycle.csv"
         self.times, self.offsets = np.loadtxt(csv, delimiter=",", skiprows=1).T
+        self.times *= period_s / self.times[-1]
+        self.max_fit_error_m = max_fit_error_m
+        self.max_spread_m = max_spread_m
+        self.predicted_offset_m = None
         self.phases = np.arange(0, self.times[-1], .004)
         self.samples = []
         self.horizon = horizon_s
 
     def __call__(self, state):
         import numpy as np
+        self.predicted_offset_m = None
         rig = state.get("rig") or {}
         if rig.get("status") != "tracked" or rig.get("hoop_offset_m") is None:
             return None
         t = state["t_s"]
+        if self.samples and t - self.samples[-1][0] > .15:
+            self.samples.clear()
         self.samples = [(a, y) for a, y in self.samples if 0 < t - a < 1.8]
         self.samples.append((t, rig["hoop_offset_m"]))
         if len(self.samples) < 8 or t - self.samples[0][0] < .4:
@@ -96,16 +107,17 @@ class CamPolicy:
 
         predicted = offset(self.phases[:, None] + (ts - t))
         rms = np.sqrt(np.mean((predicted - y) ** 2, axis=1))
-        if rms.min() > .004:
+        if rms.min() > self.max_fit_error_m:
             return 0., False
         # Withhold presses if plausible phases disagree at crossing time.
         future = offset(self.phases[rms <= rms.min() + .001] + self.horizon)
-        yaw = math.degrees(math.atan2(-np.median(future), -rig["T_base_rim"][0][3]))
-        return yaw, bool(np.ptp(future) < .008)
+        self.predicted_offset_m = float(np.median(future))
+        yaw = math.degrees(math.atan2(-self.predicted_offset_m, -rig["T_base_rim"][0][3]))
+        return yaw, bool(np.ptp(future) < self.max_spread_m)
 
 
 class VisionController:
-    """A policy returns (desired degrees, request a press) or None to cancel."""
+    """Legacy direct policy adapter. The operator CLI uses GameController."""
 
     def __init__(self, link, policy):
         self.link = link
@@ -177,82 +189,3 @@ class VisionController:
         except Exception:
             self.stop()
             raise
-
-
-class MockServos:
-    def __init__(self):
-        self.samples = []
-        self.enabled = False
-
-    def write(self, yaw, depth):
-        self.samples.append((yaw, depth))
-        self.enabled = True
-
-    def off(self):
-        self.enabled = False
-
-
-class DryRun:
-    """Drive the actual firmware state machine in simulated time."""
-
-    def __init__(self):
-        self.driver = MockServos()
-        self.game = Controller(self.driver)
-        self.wire = Protocol(self.game, 0)
-        self.now = None
-
-    def advance(self, now_s):
-        end = round(now_s * 1000)
-        if self.now is None:
-            self.now = end
-        if end < self.now:
-            self.stop()
-            raise ValueError("Time rewound. Open a new control session")
-        while self.now < end:
-            self.now = end if self.game.phase == "idle" else min(end, self.now + 5)
-            self.game.tick(self.now)
-
-    def send(self, action, yaw_cd, age_ms):
-        token = self.wire.accept("Q", self.now).split()[1]
-        line = f"AH1 {token} {action} {yaw_cd} {age_ms}"
-        return self.wire.accept(line, self.now).split()[-1]
-
-    def stop(self):
-        self.wire.accept("STOP", self.now or 0)
-
-
-class SerialLink:
-    """One outstanding request, no retries or queued actuator commands."""
-
-    def __init__(self, port):
-        self.port = port
-        self.port.reset_input_buffer()
-        self.stop()
-
-    def advance(self, now_s):
-        pass  # the Pico keeps its own clock
-
-    def _request(self, line):
-        self.port.write((line + "\n").encode("ascii"))
-        reply = self.port.read_until(b"\n", 64)
-        if not reply.endswith(b"\n"):
-            raise TimeoutError("No complete Pico response")
-        return reply.decode("ascii").strip().split()
-
-    def send(self, action, yaw_cd, age_ms):
-        started = time.monotonic()
-        reply = self._request("Q")
-        if len(reply) != 2 or reply[0] != "Q" or not reply[1].isdigit():
-            raise OSError("Invalid Pico ticket")
-        token = reply[1]
-        # Conservatively include the first round trip. Firmware also measures
-        # elapsed local time from ticket issuance to command receipt.
-        age_ms += math.ceil((time.monotonic() - started) * 1000)
-        reply = self._request(f"AH1 {token} {action} {yaw_cd} {age_ms}")
-        if len(reply) != 3 or reply[:2] != ["ACK", token]:
-            raise OSError("Invalid Pico acknowledgement")
-        return reply[2]
-
-    def stop(self):
-        if self._request("STOP") != ["STOPPED"]:
-            raise OSError("Pico did not acknowledge STOP")

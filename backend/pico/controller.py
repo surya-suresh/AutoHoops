@@ -107,6 +107,9 @@ class Protocol:
         self.issued = 0
 
     def accept(self, line, now):
+        if line == "STATUS":
+            # Readback never renews the watchdog or authorizes motion.
+            return "STATUS " + self.controller.phase
         ticket, self.ticket = self.ticket, None
         if line == "STOP":
             self.controller.stop(now)

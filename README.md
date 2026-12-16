@@ -21,14 +21,22 @@ We built a 3D simulation of the game so we can develop and test our vision code 
 Run `./launch.sh mechanism --vision` from `autohoops-sim/` for the live
 three-marker view. ID 9 anchors the court, 8 follows the backboard and 7
 turns with the launcher. See the [camera and marker guide](vision_detection/RIG.md)
-and [Pico 2 W setup](backend/README.md).
+and [backend and Pico 2 W guide](backend/README.md).
 
 From this directory, run the moving-hoop feedback test with the simulator
 environment and mock servos. It does not connect to hardware.
 
 ```sh
-autohoops-sim/.venv/bin/python -B -m backend.check_sim --moving
+autohoops-sim/.venv/bin/python -B -m backend.check_sim --moving --video output/vision/backend-moving.mp4 --raw-video output/vision/backend-raw.mp4
+autohoops-sim/.venv/bin/python -B -m backend.run --sim-rig --print-config
 ```
+
+The video shows the camera, cup occupancy, lever, moving rim, yaw PID and
+game states from waiting for a ball through confirmed launch. Tune the
+[host settings](backend/config.json), [vision thresholds](vision_detection/config_rig.json)
+and [Pico servo calibration](backend/pico/settings.py) separately.
+The [verification commands](backend/README.md#performance-and-verification)
+cover simulated shots, camera throughput and lost feedback.
 
 ## Hardware
 
