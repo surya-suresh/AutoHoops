@@ -251,7 +251,11 @@ the surfaces match the cam tables. This puts the ball center about 3.4 mm
 lower relative to the rim than in the hand-pressed reference. The default
 S12 cam travels from −59° to release at −7° at 150°/s. The resulting
 346.7 ms delay plus 359.6 ms in flight gives **706.2 ms from command
-to rim height**. The yaw at separation sets the flight direction.
+to rim height** from rest. The [backend](../backend/README.md) can pause
+the cam at 60% of the 400 ms stroke and aim with the ball still seated.
+From there the simulated final press takes 106.7 ms to release, giving a
+466 ms prediction horizon. Cancelling before the final press reverses
+the cam from its current position. The yaw at separation sets the flight direction.
 
 The same release velocity is assumed for both configurations. The fitted
 force estimate uses the modeled 11.0 mm tab travel and 7.87 mm ball path.
@@ -281,12 +285,17 @@ reports unusable settings separately from interference in usable ones.
 ### Three-marker rig and webcam placement
 
 Run `./launch.sh mechanism --vision` for the red rig. All three
-[printable tags](../output/pdf/rig-markers.pdf) use DICT_4X4_50 with a
-36 mm black square and a 9 mm white margin. ID 9 stays fixed on the
-inclined court, 8 slides with the backboard over the score display and
-7 turns with the launcher deck. The extra mounts are configured in
+[printable tags](../output/pdf/rig-markers.pdf) use DICT_4X4_50. ID 6 sits
+at the center of the inclined court with its printed top facing the player's
+left. ID 2 slides upright with the backboard over the score display. Each
+has a 40 mm black square and an 8 mm white margin. ID 7 turns with the
+launcher deck and has a 36 mm black square and a 9 mm white margin.
+The court and backboard mounts are configured in
 `configs/product.yaml` under `mechanism.reference_markers`. The deck uses
 the exported CAD pose in `assets/mechanism/mechanism.json`.
+Use the [two-tag check](../vision_detection/RIG.md#check-the-court-and-backboard)
+to test a rendered recording. Recordings of the previous ID 9/8 layout
+need the matching older profile.
 
 The semantic labels are `aruco_marker` (30), `aruco_quiet` (31),
 `aruco_board` (32) and `aruco_court` (33). When enabled, the renderer's

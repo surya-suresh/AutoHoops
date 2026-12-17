@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import sys
 
-from .pico.controller import MAX_AGE_MS, MAX_YAW_DEG, SETTLE_MS, ARM_LIMIT_MS
+from .pico.controller import MAX_AGE_MS, MAX_YAW_DEG, SETTLE_MS, ARM_LIMIT_MS, HOLD_LIMIT_MS
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = Path(__file__).with_name("config.json")
@@ -47,7 +47,7 @@ def load_config(profile="sim", path=None):
 
 def validate(cfg):
     zeros = {"device", "kp", "ki", "kd", "integral_limit_deg", "derivative_tau_s", "cooldown_s"}
-    ints = {"device", "width", "height", "present_frames", "empty_frames", "baud"}
+    ints = {"device", "width", "height", "present_frames", "empty_frames", "preload_frames", "baud"}
     for section, values in cfg.items():
         for key, val in values.items():
             if key in ("policy", "directory"):
@@ -63,10 +63,16 @@ def validate(cfg):
     yaw, com = cfg["yaw"], cfg["communication"]
     if (yaw["limit_deg"] > MAX_YAW_DEG or yaw["tolerance_deg"] > yaw["limit_deg"]
             or yaw["settle_ms"] < SETTLE_MS or com["max_age_ms"] > MAX_AGE_MS
-            or cfg["fsm"]["arm_timeout_s"] * 1000 > ARM_LIMIT_MS):
+            or cfg["fsm"]["arm_timeout_s"] * 1000 > ARM_LIMIT_MS
+            or cfg["fsm"]["max_hold_s"] * 1000 > HOLD_LIMIT_MS):
         raise ValueError("Host timing or travel exceeds the Pico limits")
     if cfg["prediction"]["horizon_s"] > 1:
         raise ValueError("Prediction horizon must be at most 1 s")
+    fsm = cfg["fsm"]
+    if fsm["preload_timeout_s"] >= fsm["arm_timeout_s"]:
+        raise ValueError("The preload timeout must fit inside the authorization period")
+    if fsm["recovery_timeout_s"] <= fsm["cooldown_s"]:
+        raise ValueError("Recovery must allow time for cooldown")
 
 
 def vision_module():
@@ -82,7 +88,7 @@ def vision_config(cfg, simulated, calibration=None):
     camera.pop("device")
     v = vision.rig_config(simulated=simulated)
     if calibration:
-        saved = json.loads(Path(calibration).read_text())
+        saved = vision.read_config(calibration)
         if "launcher" not in saved or "references" not in saved:
             raise ValueError("Calibrate with the three-marker --rig profile")
         # Older calibrations predate the separate lever, cup and velocity settings.

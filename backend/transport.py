@@ -6,10 +6,10 @@ from .pico import settings
 from .pico.controller import Controller, Protocol, MAX_AGE_MS, MAX_LINE, MAX_YAW_DEG
 
 
-_PHASES = ("idle", "tracking", "pressing", "returning", "parking")
+_PHASES = ("idle", "preloading", "tracking", "pressing", "returning", "parking")
 _ACKS = {
-    "ARM": ("tracking",),
-    "TRACK": ("tracking",),
+    "PRELOAD": ("preloading",),
+    "TRACK": ("preloading", "tracking"),
     "PRESS": ("moving", "pressing"),
     "KEEP": ("pressing", "returning", "parking", "idle"),
 }
@@ -19,7 +19,9 @@ class _Link:
     """One outstanding ticket. Never replay a command after a lost reply."""
 
     def __init__(self):
+        self.preload_guard = None
         self.press_guard = None
+        self.last_press_sent_s = None
         self.round_trip_ms = None
         self.faulted = False
         self._last_ticket = None
@@ -56,6 +58,8 @@ class _Link:
             raise
 
     def send(self, action, yaw_cd, age_ms):
+        # Only a real PRESS write can establish a fresh release time boundary.
+        self.last_press_sent_s = None
         if self.faulted:
             raise ConnectionError("Reopen the Pico link after a communication error")
         if (action not in _ACKS or type(yaw_cd) is not int or type(age_ms) is not int
@@ -70,7 +74,8 @@ class _Link:
                 raise OSError("Invalid or repeated Pico ticket")
             token = self._last_ticket = reply[1]
             # Recheck the latest cues after the blocking ticket round trip.
-            if action == "PRESS" and self.press_guard is not None and not self.press_guard():
+            if ((action == "PRELOAD" and self.preload_guard is not None and not self.preload_guard())
+                    or (action == "PRESS" and self.press_guard is not None and not self.press_guard())):
                 self.stop()
                 return "rejected"
             # Include host wait time. The Pico independently charges time
@@ -107,10 +112,11 @@ class DryRun(_Link):
     """Drive the actual firmware state machine in simulated time."""
 
     def __init__(self, yaw_rate=settings.YAW_RATE_DEG_S, down_ms=settings.DOWN_MS,
-                 up_ms=settings.UP_MS):
+                 up_ms=settings.UP_MS, preload_depth=settings.PRELOAD_DEPTH,
+                 max_hold_ms=settings.MAX_HOLD_MS):
         super().__init__()
         self.driver = MockServos()
-        self.game = Controller(self.driver, yaw_rate, down_ms, up_ms)
+        self.game = Controller(self.driver, yaw_rate, down_ms, up_ms, preload_depth, max_hold_ms)
         self.wire = Protocol(self.game, 0)
         self.now = None
 
@@ -154,10 +160,17 @@ class SerialLink(_Link):
 
     def _request(self, line):
         data = (line + "\n").encode("ascii")
+        if " PRESS " in line:
+            # Same monotonic clock as camera.read(). Exclude images captured
+            # while acquiring the single-use ticket or evaluating its guard.
+            self.last_press_sent_s = time.monotonic()
         written = self.port.write(data)
         if written is not None and written != len(data):
             raise TimeoutError("Incomplete write to Pico")
         reply = self.port.read_until(b"\n", MAX_LINE)
         if not reply.endswith(b"\n"):
             raise TimeoutError("No complete Pico response")
-        return reply.decode("ascii").strip().split()
+        try:
+            return reply.decode("ascii").strip().split()
+        except UnicodeDecodeError as exc:
+            raise OSError("Non-ASCII Pico response") from exc

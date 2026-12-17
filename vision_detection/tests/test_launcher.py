@@ -1,6 +1,7 @@
 """Image and geometry tests that run without a webcam or GPU."""
 import json
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -86,7 +87,7 @@ class RigTests(unittest.TestCase):
         # An orange object outside the cup is insufficient evidence.
         cv2.circle(frame, (300, 400), 22, (30, 125, 245), -1)
         self.assertEqual(measure(), (None, None, None))
-        for angle in (0, 3, 7):
+        for angle in (0, 1, 3, 7):
             frame.fill(0)
             lip = pose.project(LIP[angle], 0)
             cup = pose.project(CUP, 0)[angle]
@@ -97,6 +98,13 @@ class RigTests(unittest.TestCase):
             centre = np.rint(pose.project(BALL, 0)[angle]).astype(int)
             depth = pose.R[2] @ BALL[angle] + pose.pivot[2]
             radius = round(pose.K[0, 0] * BALL_R / depth)
+            if angle == 1:
+                # A departing ball overlaps the sample ring while the lip
+                # has already returned. Occupancy must remain unknown.
+                partial = frame.copy()
+                cv2.circle(partial, tuple(centre - [0, radius]), radius, (30, 125, 245), -1)
+                hsv = cv2.cvtColor(partial, cv2.COLOR_BGR2HSV)
+                self.assertEqual(read_lever(partial, hsv, pose, 0, cfg['ball'])[:2], (None, 1.))
             cv2.circle(frame, tuple(centre), radius, (30, 125, 245), -1)
             loaded, estimate, location = measure()
             self.assertEqual((loaded, estimate), (True, angle))
@@ -112,6 +120,7 @@ class RigTests(unittest.TestCase):
             self.assertIsNone(launcher['yaw_deg'])
             self.assertIsNone(launcher['ball_in_cup'])
             self.assertEqual(launcher['lever'], 'unknown')
+            self.assertIs(launcher['preload_observed'], False)
         pipeline = VisionPipeline(calibrated_fixture())
         self.assertEqual(pipeline.process(marker_frame(), 0)[0]['launcher']['status'], 'rejected')
         with self.assertRaisesRegex(ValueError, 'resolution'):
@@ -136,6 +145,30 @@ class RigTests(unittest.TestCase):
                                   'press', 'unknown', 'rest'])
         self.assertEqual(track.phase(6, .4), 'press')
         self.assertEqual(track.phase(0, .7), 'rest')
+
+    def test_preload_needs_a_seated_ball_at_a_measured_partial_angle(self):
+        cfg = calibrated_fixture()
+        # Use the measured zero corners and a synthetic ball edge in the image.
+        # The lever and cup must be estimated from pixels even at zero yaw.
+        cfg.pop('references')
+        cfg['launcher']['lever'].update(preload_min_deg=4, preload_max_deg=5)
+        tracker = LauncherTracker(cfg)
+        pose = tracker.pose
+        q = np.array(cfg['launcher']['zero_corners_px'])
+        with patch.object(tracker.detector, 'detect', return_value={7: q}):
+            for i, angle in enumerate([0, 3, 4, 5, 7, 2, 0, 4, None]):
+                frame = np.zeros((720, 1280, 3), np.uint8)
+                if angle is not None:
+                    center = tuple(np.rint(pose.project(BALL, 0)[angle]).astype(int))
+                    depth = pose.R[2] @ BALL[angle] + pose.pivot[2]
+                    radius = round(pose.K[0, 0] * BALL_R / depth)
+                    cv2.circle(frame, center, radius, (30, 125, 245), -1)
+                state = tracker.update(frame, cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), i/30)
+                self.assertIs(state['preload_observed'], angle in (4, 5))
+                self.assertIs(state['preload_exceeded'], angle == 7)
+                self.assertEqual(state['lever_deg'], angle)
+                json.dumps(state, allow_nan=False)
+        self.assertEqual(state['lever'], 'unknown')
 
     def test_adjustable_cup_and_lever_thresholds_and_legacy_defaults(self):
         cfg = calibrated_fixture()
@@ -166,6 +199,10 @@ class RigTests(unittest.TestCase):
                                ('cup', {'loaded_min_orange': .2}),
                                ('cup', {'red_hsv_low': [200, 10, 5]}),
                                ('lever', {'press_deg': 1}),
+                               ('lever', {'preload_min_deg': 1}),
+                               ('lever', {'preload_max_deg': 8}),
+                               ('lever', {'preload_max_deg': 2}),
+                               ('lever', {'preload_min_deg': 3.5}),
                                ('lever', {'min_score_span': -3})]:
             with self.subTest(setting=setting):
                 cfg = rig_config()

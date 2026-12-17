@@ -13,7 +13,7 @@ def state(t, yaw=0, x=500):
     return dict(type="vision_state", schema=2, t_s=t, rig=dict(status="tracked"),
                 launcher=dict(status="tracked", yaw_deg=yaw, lever="rest", ball_in_cup=True),
                 hoop=dict(observed=True, velocity_ready=True, x_px=500),
-                prediction=dict(x_px=x, target_t_s=t + .706))
+                prediction=dict(x_px=x, target_t_s=t + .466))
 
 
 class FakePort:
@@ -40,40 +40,59 @@ class BackendTests(unittest.TestCase):
         self.host = VisionController(self.link, PixelPolicy(500, -5))
         self.driver = self.link.driver
 
-    def test_one_cycle_with_feedback(self):
-        self.assertEqual(self.host.update(state(0), 0), "idle")
-        self.assertEqual(self.driver.samples, [])
-        self.assertTrue(self.host.arm())
-        self.assertFalse(self.host.arm())
-        for i in range(1, 91):
+    def authorize(self, host):
+        self.assertFalse(host.arm())
+        for t in (0., .01, .02):
+            self.assertEqual(host.update(state(t), t), "idle")
+        self.assertEqual(host.link.driver.samples, [])
+        self.assertTrue(host.arm())
+        self.assertFalse(host.arm())
+
+    def advance(self, host, *, x=500, yaw=None, until="pressing"):
+        """Feedback fixture with no mechanical lag. Stop on the requested ACK."""
+        for i in range(1, 61):
             t = i / 30
+            host.link.advance(t)
+            frame = state(t, host.link.game.yaw if yaw is None else yaw, x)
+            if host.link.game.depth == host.link.game.preload_depth:
+                frame["launcher"].update(lever="press", lever_deg=4., preload_observed=True)
+            if host.update(frame, t) == until:
+                return i
+        self.fail(f"Did not reach {until}: {host.controller.get_state()}")
+
+    def test_one_cycle_with_feedback(self):
+        self.authorize(self.host)
+        start = self.advance(self.host, x=475)
+        for i in range(1, 30):
+            t = (start + i) / 30
             frame = state(t, self.link.game.yaw, 475)
-            if self.host.phase in ("pressing", "returning"):
-                frame["launcher"].update(lever="press", ball_in_cup=False)
+            frame["launcher"].update(lever="press" if i < 4 else "release" if i == 4 else "rest",
+                                     ball_in_cup=i < 4)
             self.host.update(frame, t)
         self.assertEqual(self.host.phase, "idle")
+        self.assertEqual(self.host.controller.launches, 1)
         self.assertFalse(self.driver.enabled)
         depth = [s[1] for s in self.driver.samples]
         self.assertEqual(depth.count(1), 1)
         self.assertEqual(depth[0], 0)
         self.assertEqual(depth[-1], 0)
-        self.assertEqual(self.driver.samples[-1][0], 5)
-        self.assertTrue(all(y == 5 for y, d in self.driver.samples if d > 0))
+        held = self.driver.samples[-1][0]
+        self.assertAlmostEqual(held, 5, delta=.7)
+        self.assertTrue(all(y == held for y, d in self.driver.samples if d > self.link.game.preload_depth))
 
     def test_tracking_does_not_queue_press(self):
-        self.host.arm()
-        for i in range(12):
-            self.host.update(state(i / 30, 0, 450), i / 30)
+        self.authorize(self.host)
+        for i in range(1, 31):
+            frame = state(i / 30, 0, 450)
+            if i >= 10:
+                frame["launcher"].update(lever="press", lever_deg=4., preload_observed=True)
+            self.host.update(frame, i / 30)
         self.assertEqual(self.host.phase, "tracking")
-        self.assertEqual(self.link.game.yaw, 10)
-        self.assertFalse(any(d for _, d in self.driver.samples))
-        self.host.update(state(.5, 10, 450), .5)
-        self.assertEqual(self.host.phase, "pressing")
-        self.link.advance(.62)
-        self.assertGreater(self.link.game.depth, 0)
+        self.assertGreater(self.link.game.yaw, 0)
+        self.assertEqual(self.link.game.depth, self.link.game.preload_depth)
         self.host.stop()
         self.assertEqual(self.link.game.phase, "returning")
-        self.link.advance(1)
+        self.link.advance(1.5)
         self.assertEqual(self.link.game.phase, "idle")
         self.assertLess(max(d for _, d in self.driver.samples), 1)
 
@@ -82,13 +101,12 @@ class BackendTests(unittest.TestCase):
                            ("rig", {"status": "partial"}), ("rig", None), ("prediction", None),
                            ("prediction", {"x_px": 500, "target_t_s": 7}),
                            ("launcher", None), ("launcher", {"status": "missing"}),
-                           ("launcher", dict(state(0)["launcher"], lever="press")),
+                           ("launcher", dict(state(0)["launcher"], lever="release")),
                            ("launcher", dict(state(0)["launcher"], ball_in_cup=None)),
                            ("launcher", dict(state(0)["launcher"], yaw_deg=math.nan))]:
             with self.subTest(key=key, value=value):
                 host = VisionController(DryRun(), self.host.policy)
-                host.arm()
-                host.update(state(0), 0)
+                self.authorize(host)
                 frame = state(.1)
                 frame[key] = value
                 self.assertEqual(host.update(frame, .1), "idle")
@@ -97,14 +115,14 @@ class BackendTests(unittest.TestCase):
     def test_missing_rig_stops_custom_policy_and_downstroke(self):
         for pressing in (False, True):
             host = VisionController(DryRun(), lambda s: (0., pressing))
-            host.arm()
-            host.update(state(0), 0)
-            host.update(state(.1), .1)
-            self.assertEqual(host.phase, "pressing" if pressing else "tracking")
-            frame = state(.2)
+            self.authorize(host)
+            i = self.advance(host, until="pressing" if pressing else "tracking")
+            t = (i+1)/30
+            frame = state(t)
             del frame["rig"]
-            self.assertEqual(host.update(frame, .2), "idle")
-            host.link.advance(1)
+            self.assertEqual(host.update(frame, t), "returning")
+            self.assertEqual(host.controller.game_state, "fault")
+            host.link.advance(t+.5)
             self.assertFalse(host.link.driver.enabled)
             self.assertLess(max(d for _, d in host.link.driver.samples), 1)
 
@@ -121,39 +139,42 @@ class BackendTests(unittest.TestCase):
             if i < 12:
                 self.assertFalse(press)
         self.assertTrue(press)
-        expected = np.interp(1.4 + .706, policy.times, policy.offsets)
+        expected = np.interp(1.4 + .466, policy.times, policy.offsets)
         self.assertAlmostEqual(yaw, math.degrees(math.atan2(-expected, .23)), delta=.5)
 
     def test_stale_duplicate_future_and_out_of_bounds(self):
-        for t, now, x in [(0, .1, 500), (.01, .17, 500), (1, .1, 500),
+        for t, now, x in [(.02, .1, 500), (.03, .19, 500), (1, .1, 500),
                           (.1, .1, 910), (.1, .1, math.nan)]:
             with self.subTest(t=t, now=now, x=x):
                 host = VisionController(DryRun(), self.host.policy)
-                host.arm()
-                host.update(state(0), 0)
+                self.authorize(host)
                 self.assertEqual(host.update(state(t, x=x), now), "idle")
                 self.assertFalse(host.link.driver.enabled)
 
     def test_lost_link_during_press(self):
-        self.host.arm()
-        self.host.update(state(0), 0)
-        self.host.update(state(.1), .1)
-        self.assertEqual(self.host.phase, "pressing")
-        self.link.advance(.1 + WATCHDOG_MS / 1000)
+        self.authorize(self.host)
+        i = self.advance(self.host)
+        # Lose the stream immediately after the PRESS acknowledgement.
+        self.link.advance(i/30 + WATCHDOG_MS / 1000)
         self.assertEqual(self.link.game.phase, "returning")
-        self.link.advance(1)
+        self.link.advance(i/30 + 1)
         self.assertEqual(self.link.game.phase, "idle")
         self.assertFalse(self.driver.enabled)
-        self.assertLess(max(d for _, d in self.driver.samples), 1)
+        # After PRESS, the remaining stroke may finish before the watchdog.
+        self.assertEqual(max(d for _, d in self.driver.samples), 1)
 
     def test_replaceable_policy_and_arm_timeout(self):
         host = VisionController(self.link, lambda s: (-6, False))
-        host.arm()
-        for i in range(65):
-            host.update(state(i / 10, -6), i / 10)
+        self.authorize(host)
+        for i in range(1, 65):
+            frame = state(i / 10, -6)
+            if i >= 4 and host.phase == "tracking":
+                frame["launcher"].update(lever="press", lever_deg=4., preload_observed=True)
+            host.update(frame, i / 10)
         self.assertEqual(self.link.game.yaw, -6)
         self.assertEqual(host.phase, "idle")
-        self.assertFalse(any(d for _, d in self.driver.samples))
+        self.assertEqual(max(d for _, d in self.driver.samples), self.link.game.preload_depth)
+        self.assertEqual(host.controller.fault, "hold_timeout")
 
     def test_pose_policy_sign_and_lens_scale(self):
         import numpy as np
@@ -176,11 +197,11 @@ class BackendTests(unittest.TestCase):
         wire = self.link.wire
         self.assertEqual(wire.accept("V1,1,0,1,0,0,0", 0), "ERR")
         ticket = wire.accept("Q", 1).split()[1]
-        msg = f"AH1 {ticket} ARM 100 0"
-        self.assertTrue(wire.accept(msg, 2).endswith("tracking"))
+        msg = f"AH1 {ticket} PRELOAD 100 0"
+        self.assertTrue(wire.accept(msg, 2).endswith("preloading"))
         self.assertEqual(wire.accept(msg, 3), "ERR")
         self.assertFalse(self.driver.enabled)
-        for packet in ("ARM 3100 0", "ARM 5 -1", "ARM 0 0", "ARM nan 0", "PRESS 0 0"):
+        for packet in ("PRELOAD 3100 0", "PRELOAD 5 -1", "PRELOAD 0 0", "PRELOAD nan 0", "PRESS 0 0"):
             ticket = wire.accept("Q", 10).split()[1]
             reply = wire.accept(f"AH1 {ticket} {packet}", 11 + MAX_AGE_MS)
             self.assertTrue(reply == "ERR" or reply.endswith("rejected"))
@@ -189,9 +210,11 @@ class BackendTests(unittest.TestCase):
     def test_serial_roundtrip(self):
         port = FakePort(self.link.wire)
         link = SerialLink(port)
-        self.assertEqual(link.send("ARM", 0, 0), "tracking")
+        self.assertEqual(link.send("PRELOAD", 0, 0), "preloading")
+        port.now = 240
+        self.assertEqual(link.send("TRACK", 0, 0), "tracking")
         self.assertEqual(link.send("PRESS", 0, 0), "moving")
-        port.now = 100
+        port.now = 340
         self.assertEqual(link.send("PRESS", 0, 0), "pressing")
         link.stop()
         self.assertEqual(self.link.game.phase, "returning")
@@ -209,7 +232,7 @@ class BackendTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             PWMServos(Machine, 2, 4, None, None, 30)
-        driver = PWMServos(Machine, 2, 4, (1750, 1500, 1200), (1600, 1300), 30)
+        driver = PWMServos(Machine, 2, 4, (1750, 1500, 1200), (1600, 1420, 1300), 30)
         self.assertEqual(driver.yaw.value, 0)
         driver.write(15, .25)
         self.assertEqual((driver.yaw.value, driver.press.value), (1350000, 1525000))

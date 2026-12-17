@@ -25,7 +25,7 @@ class ReferenceTests(unittest.TestCase):
         xyz[2, :, 1] += offset
         pts = cv2.projectPoints(xyz.reshape(-1, 3), self.R, self.t,
                                 np.array(camera['matrix']), np.array(camera['distortion']))[0]
-        return dict(zip([9, 7, 8], pts.reshape(3, 4, 2)))
+        return dict(zip([6, 7, 2], pts.reshape(3, 4, 2)))
 
     def test_transforms_after_repositioning_camera(self):
         for yaw, offset in [(18., -.035), (-29., .024)]:
@@ -45,12 +45,12 @@ class ReferenceTests(unittest.TestCase):
     def test_occluded_tags_never_reuse_old_transforms(self):
         all_tags = self.project()
         self.assertEqual(self.layout.estimate(all_tags)['status'], 'tracked')
-        for ids in ([7, 8], [9, 7], [9, 8], [9], []):
+        for ids in ([7, 2], [6, 7], [6, 2], [6], []):
             out = self.layout.estimate({i: all_tags[i] for i in ids})
-            self.assertEqual(out['status'], 'partial' if 9 in ids else 'missing')
-            self.assertEqual(out['T_camera_base'] is not None, 9 in ids)
-            self.assertEqual(out['T_base_launcher'] is not None, ids == [9, 7])
-            self.assertEqual(out['T_base_rim'] is not None, ids == [9, 8])
+            self.assertEqual(out['status'], 'partial' if 6 in ids else 'missing')
+            self.assertEqual(out['T_camera_base'] is not None, 6 in ids)
+            self.assertEqual(out['T_base_launcher'] is not None, ids == [6, 7])
+            self.assertEqual(out['T_base_rim'] is not None, ids == [6, 2])
             self.assertIsNone(out['T_launcher_rim'])
 
     def test_signed_rates_use_capture_times_and_clear_on_dropout(self):
@@ -84,7 +84,7 @@ class ReferenceTests(unittest.TestCase):
 
     def test_unreliable_inputs(self):
         bad = self.project()
-        bad[8][0] += 50
+        bad[2][0] += 50
         for tags in (bad, self.project(yaw=49), self.project(offset=.065)):
             state = self.layout.estimate(tags)
             self.assertEqual(state['status'], 'rejected')

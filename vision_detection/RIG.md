@@ -17,29 +17,98 @@ virtual environment with `python3 -m venv .venv` and install the packages with
 
 Use the USB camera index in place of 0 if necessary. With no tag, the rim
 can still track. The launcher will say `missing`. With the tag visible and no
-calibration, it should say `uncalibrated` and show a cyan outline. Press **Q** to quit.
+calibration, it should say `uncalibrated` and show a cyan outline. Press
+**K** to toggle the checkerboard overlay or **Q** to quit. Use
+`calibrate.py` below to collect lens calibration views.
+
+## Check the court and backboard
+
+Run from `vision_detection/`. This check uses only IDs 6 and 2. It never
+connects to a Pico or commands a servo. A visible ID 7 has no effect.
+
+```sh
+.venv/bin/python -B check_rig.py --config config_local.json --source 0 \
+  --frames 300 --output ../output/vision/rig-check/live
+```
+
+Select the camera that produced the calibration. Keep the resolution, lens,
+zoom and focus unchanged. Omit `--frames 300` for continuous viewing. Press
+**Q** or Esc to stop. For a new camera without calibration, omit `--config`
+to check visibility in pixels. A resolution mismatch disables metric output.
+For a recording, replace `0` with the video path. For a standard simulator
+recording, use `--sim-rig` in place of `--config config_local.json`.
+
+1. **BOTH VISIBLE** means each ID decoded once with all edges at least 24 px
+   long. Arrows point to the printed top edge. Facing the hoop from the
+   launcher, the floor arrow points left and the backboard arrow points up.
+2. **accepted** means the joint fit meets the configured reprojection and
+   travel limits (2 px RMS and ±44 mm by default). The full controller
+   still treats a two-tag view as `partial`. When a fit fails, check the
+   arrows, measured black edges, lens settings and actual mount centers.
+   The independent **Tag spacing** estimate uses the two individual tag
+   poses and can still appear when the joint fit fails.
+3. With the camera fixed, center the hoop and compare the reported spacing
+   with the straight-line distance between tag centers (nominally 215.5 mm).
+   Mark the rail at center and 20 mm on either side. Check for approximately
+   0, −20 mm on the left and +20 mm on the right. Monitor floor jitter and
+   paired visibility across the full sweep. Cover one tag and verify the
+   rail reading clears. Recheck after uncovering it. Pixel fit error alone
+   cannot establish millimetre accuracy.
+
+Use a fresh output folder per trial. `summary.json` records detection counts,
+the longest gap, RMS floor-center jitter and accepted rail range. Each line
+in `detections.jsonl` gives the corners and fit for one frame. When available,
+`T_court_backboard` maps the printed backboard axes into the printed court
+axes independently of the rig model. Accepted fits include `T_camera_base`
+and `T_base_rim`. Translation in the matrices is in metres.
+
+For stills taken with a different camera, the photo check always uses pixels
+only and saves one annotated preview per input with `--output`.
+
+```sh
+.venv/bin/python -B check_rig.py --images ~/Downloads/IMG_103[4-8].JPG \
+  --output ../output/vision/rig-check/photos
+```
+
+The loader recognizes the original stock ID 9 and 8 mounts in an older
+`config_local.json` and substitutes the new references in memory. Camera
+calibration and other settings stay intact. Custom mounts are preserved.
+Use **S** in `calibrate.py --config config_local.json` to persist the update.
 
 ## Mount and calibrate
 
 1. Print the [three markers](../output/pdf/rig-markers.pdf) at actual size.
-   Confirm the 100 mm scale bar and both **36 mm** black edges. Keep the
-   9 mm white margin on each side. Mount one of each ID, flat, as described
+   Confirm the 100 mm scale bar. Measure across the outside of the black
+   border. IDs 6 and 2 are **40 mm** with 8 mm white margins. ID 7 is
+   **36 mm** with 9 mm white margins. Mount one of each ID, flat, as described
    below. A duplicate in view invalidates that ID. The dictionary is
-   **DICT_4X4_50**. Use page two of the
-   [checkerboard PDF](../output/pdf/aruco_DICT_4X4_50_id7_36mm.pdf)
-   for lens calibration. Keep spare prints away from the camera.
+   **DICT_4X4_50**. Keep spare prints away from the camera.
 2. Fix the webcam above and slightly to one side of the red player's end.
    A starting point to try is 54 cm above the table, 22 cm to the player's
    left and 17 cm behind the near end. Frame the full hoop travel, backboard,
    lever lip and all four marker corners throughout the yaw range. Keep the
    backboard above the basket in the image. Use steady lighting and lock
    focus and zoom if possible. Default capture is 1280 × 720 at 30 fps.
-3. Run `.venv/bin/python -B calibrate.py --rig --source 0`. Hold page two
-   flat in landscape orientation. Press **C** for each of at least ten sharp
-   views, varying distance, position and tilt across the frame. The default
-   board has 9 × 6 interior corners. Press **I** to fit lens parameters.
-   A fit over 1 pixel RMS is rejected. Restart to discard bad views.
-4. Remove the checkerboard. Check that the preview shows 7, 8 and 9
+3. Run `.venv/bin/python -B calibrate.py --rig --source 0`. The preview
+   automatically checks both boards in portrait or landscape. OpenCV counts
+   intersections inside the pattern. The display lists the long side first.
+
+   | Target | Squares | Inner corners | Ready | Optional override |
+   | --- | --- | --- | --- | --- |
+   | iPad (`IMG_1417.PNG`) | 9 × 6 | 8 × 5 | 40/40 | `--board 8 5` |
+   | [Printed PDF, page two](../output/pdf/aruco_DICT_4X4_50_id7_36mm.pdf) | 10 × 7 | 9 × 6 | 54/54 | `--board 9 6` |
+
+   For **20 × 20 mm** squares, check that five squares span 100 mm in both
+   directions. The iPad grid alone spans 180 × 120 mm. Preserve the white
+   margin, avoid glare and keep the display zoom fixed. For paper, print at
+   100% with scaling disabled and keep the sheet flat.
+
+   Wait for **READY** and green dots on all inner corners. Press **C** for each
+   of at least ten sharp views, varying distance, position and tilt across
+   the frame. The first capture locks the grid size. **X** clears the views
+   and restarts automatic selection unless you supplied `--board`.
+   Press **I** to fit the lens. A fit over 1 pixel RMS is rejected.
+4. Remove the checkerboard. Check that the preview shows 2, 6 and 7
    with `Rig tracked`. It solves the camera pose automatically. **Z** is
    optional for a launcher-only fallback. To use it, center the launcher
    mechanically and press **Z** with ID 7 fully visible. Recapture this
@@ -75,16 +144,19 @@ relative to this origin, with the launcher straight and the rail centered.
 
 | ID | Mount | Center (X, Y, Z) mm | Top of the print |
 | --- | --- | --- | --- |
-| 9 | Fixed playing surface | (−146.1, 25, 22.459) | Toward the backboard, on the 4.2856° slope |
-| 8 | Moving backboard | (−268.3, 0, 200) | Toward the arch, flat over the score display |
+| 6 | Fixed playing surface | (−146.1, 0, 22.459) | Player's left, on the 4.2856° slope |
+| 2 | Moving backboard | (−268.3, 0, 200) | Toward the arch, flat over the score display |
 | 7 | Rotating deck | (70.4, 20, 142.844) | Up the 35° slope |
 
 The board print covers the digits. If it sits somewhere else, record its
 actual center when the rail is centered. Measure all three centers, slopes
 and the neutral rim center (default −230, 0, 170 mm) before physical use.
 Enter **metres** in `config_rig.json` before calibration or edit your saved
-config under `launcher` and `references`. Keep each paper's right edge
-toward +Y at neutral. The model assumes pure yaw, a sliding board, and a
+config under `launcher` and `references`. Each `size_m` is the black edge.
+For the floor, `references.court.rotation_cw_deg` is measured looking down
+with the hoop at the top. Zero points toward the hoop, −90 points left
+as in the photos and +90 points right. The backboard is upright at zero.
+The model assumes pure yaw, a sliding board, and a
 level rim whose axes stay parallel to the base. If the paper rotates on
 its mount or the board tilts, update the mount geometry too.
 
@@ -133,6 +205,8 @@ with positive Z away from the camera.
 | `launcher.pivot_camera_m`, `marker_camera_m`, `yaw_deg` | Fixed rotation center from the court or zero view, current marker center and signed yaw around the upright axis relative to zero. `error_px` is the RMS corner residual. |
 | `launcher.cup_px`, `ball_in_cup` | Projected cup center and occupancy. True means loaded, false means empty and null means uncertain. The separate `ball` track can follow a loose ball. |
 | `launcher.lever_deg`, `lever` | Estimated depression in one-degree steps from 0 to 7, and `rest`, `press`, `release` or `unknown`. A press starts at 3° and the first observed return to 1° or less reports release for one frame. |
+| `launcher.preload_observed`, `preload_exceeded` | The first requires a seated ball and a pressed lever within the 3–5° band. The second flags a lever above the band. The backend checks for overtravel before the final stroke. |
+| `launcher.last_release_t_s` | Latest observed lever return on the capture clock. This preserves a brief release cue across a delayed USB exchange. |
 | `launcher.last_release_t_s` | Capture time of the latest observed return, initially null. The controller accepts only a release after its current press. |
 | `prediction`, `shot` | Existing hoop prediction and optional manually armed crossing estimate. A lever release alone cannot confirm a ball left the cup or scored. |
 
@@ -146,9 +220,14 @@ control frame rate, occupancy debounce and yaw settling independently.
   `launcher.cup` sets the red HSV bounds, sample radius and occupancy
   thresholds. Defaults require at least 45% orange and less than 45% red
   for a seated ball. Below 23% orange with at least 55% red indicates an
-  empty cup. Ambiguous color or poor edge evidence yields unknown.
+  empty cup. Ambiguous color or poor edge evidence yields unknown. If the
+  departing ball partly covers the cup, the red lip can still give a lever
+  return angle. The backend requires separate, explicit empty observations.
 - `launcher.lever` controls edge contrast, score separation and independent
-  press and release angle thresholds. Keep release below press.
+  press and release angle thresholds. Keep release below press. Tune
+  `preload_min_deg` and `preload_max_deg` in this section from the actual
+  held lever angle across yaw. The backend waits for three consecutive
+  confirmations by default after the Pico reports tracking.
 - `launcher.rate_window_s` and `references.rate_window_s` default to 0.10 s.
   Increase the window for steadier rates at the cost of response time.
   The PID uses its own filtered derivative of measured yaw.

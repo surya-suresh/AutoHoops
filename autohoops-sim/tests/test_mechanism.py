@@ -143,6 +143,78 @@ def fitted():
     return Simulation(with_renderer=False, overrides=ON)
 
 
+def test_preload_validates_cam_travel(mech):
+    d = make(mech)
+    for depth in (float("nan"), -1, 0, .1, .9, 1):
+        assert not d.preload(depth)
+        assert d.state.phase == "parked" and d.state.cam_deg == d.park
+    d.set_adjust({"fz": -4})
+    assert not d.usable and not d.preload(.6)
+
+
+def test_aim_with_preload_and_complete_remaining_stroke(fitted):
+    sim = fitted
+    sim.reset()
+    sim.set_shooting(True)
+    sim.set_manual_position(0)
+    d, shot = sim.launchers["red"], sim.shot
+    full = shot.forecast_s
+    assert d.preload(.60)
+    sim.step(.1)
+    assert d.state.phase == "preloading"
+    assert shot.forecast_s is None and not d.preload(.6)
+    assert not shot.release(sim.t)
+    sim.step(.14)
+    assert d.state.phase == "preloaded"
+    assert d.state.lever_deg == pytest.approx(4.27, abs=.01)
+    assert shot.forecast_s == pytest.approx(full - .24)
+    assert d.release_delay_s == pytest.approx(.106667, abs=.000001)
+    drop = d.state.drop_m
+    for yaw in [8., -7., 0.]:
+        d.aim(yaw)
+        sim.step(.5)
+        assert d.state.drop_m == drop and d.state.yaw_deg == yaw
+        assert shot.phase(sim.t) == "loaded" and shot.attempts == d.state.shots == 0
+        assert shot.position(sim.t) == pytest.approx(shot.seated_position(np.radians(d.state.lever_deg)))
+        assert shot.position(sim.t)[2] < shot.cup[2]
+    assert shot.release(sim.t)
+    assert shot.fired_at == pytest.approx(sim.t + d.release_delay_s)
+    sim.step(.100)
+    assert d.state.shots == 0 and shot.phase(sim.t) == "pressing"
+    sim.step(.010)
+    assert d.state.shots == 1 and shot.phase(sim.t) == "in flight"
+    assert not d.unload()
+    sim.step(.5)
+    assert (d.state.phase, shot.attempts, shot.makes) == ("parked", 1, 1)
+
+
+@pytest.mark.parametrize("interrupt_at", ["preloading", "preloaded", "pressing"])
+def test_unload_retraces_cam_without_releasing(fitted, interrupt_at):
+    sim = fitted
+    sim.reset()
+    sim.set_shooting(True)
+    d, shot = sim.launchers["red"], sim.shot
+    assert d.preload(.6)
+    sim.step(.2 if interrupt_at == "preloading" else .4)
+    if interrupt_at == "pressing":
+        assert shot.release(sim.t)
+        sim.step(.08)
+    assert d.state.phase == interrupt_at
+    before = d.state.drop_m
+    assert d.unload()
+    assert not d.fire() and not d.preload(.6)
+    sim.step(.01)
+    assert d.state.phase == "unloading" and d.state.fold_deg == 0.
+    assert 0 < d.state.drop_m < before
+    assert shot.phase(sim.t) == "loaded" and shot.forecast_s is None
+    assert shot.position(sim.t)[2] < shot.cup[2]
+    sim.step(1.)
+    assert (d.state.phase, d.state.cam_deg, d.state.drop_m) == ("parked", d.park, 0.)
+    assert shot.attempts == d.state.shots == shot.makes == 0
+    assert shot.fired_at is None and shot.last_result is None
+    assert d.preload(.6)
+
+
 @pytest.mark.parametrize("dt", [1, 1 / 15, 1 / 120])
 def test_rig_command_press_and_flight_share_one_clock(fitted, dt):
     sim = fitted
@@ -247,9 +319,51 @@ def test_rig_camera_sees_cup_and_waits_for_the_cam():
         viewer.canvas.close()
 
 
+def test_camera_observes_preload_through_yaw_and_unload(monkeypatch):
+    from simulation.camera import SimulatedCamera
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "vision_detection"))
+    from vision import VisionPipeline, rig_config
+
+    sim = Simulation(overrides=ON)
+    sim.set_shooting(True)
+    d = sim.launchers["red"]
+    camera = SimulatedCamera(sim=sim, mode="external", seed=23, ground_truth=False)
+    pipeline = VisionPipeline(rig_config(simulated=True))
+
+    def observe():
+        sim.step(1 / camera.fps)
+        ok, frame = camera.read()
+        assert ok
+        state, _ = pipeline.process(frame, camera.timestamp)
+        assert state["rig"]["status"] == "tracked"
+        assert state["launcher"]["ball_in_cup"] is True
+        return state["launcher"]
+
+    try:
+        assert observe()["preload_observed"] is False
+        assert d.preload(.6)
+        while d.state.phase == "preloading":
+            observe()
+        for yaw in [10., -10., 0.]:
+            d.aim(yaw)
+            for _ in range(6):
+                launcher = observe()
+                assert launcher["preload_observed"] is True, (d.state.yaw_deg, launcher["lever_deg"])
+            assert d.state.yaw_deg == yaw
+        assert d.unload()
+        while d.state.phase == "unloading":
+            observe()
+        launcher = observe()
+        assert launcher["lever"] == "rest" and not launcher["preload_observed"]
+        assert sim.shot.attempts == d.state.shots == 0
+    finally:
+        camera.release()
+
+
 def test_three_tags_register_the_game_from_pixels_without_a_zero(monkeypatch):
     from simulation.camera import SimulatedCamera
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "vision_detection"))
+    from check_rig import RigCheck
     from vision import VisionPipeline, rig_config
 
     sim = Simulation(overrides=ON)
@@ -258,6 +372,7 @@ def test_three_tags_register_the_game_from_pixels_without_a_zero(monkeypatch):
     cfg = rig_config(simulated=True)
     cfg["launcher"]["zero_corners_px"] = None
     pipeline = VisionPipeline(cfg)
+    check = RigCheck(cfg)
     try:
         for yaw, offset in [(-30, .038), (0, 0.), (30, -.027)]:
             sim.set_manual_position(offset)
@@ -265,6 +380,9 @@ def test_three_tags_register_the_game_from_pixels_without_a_zero(monkeypatch):
             sim.apply()
             ok, frame = cam.read()
             assert ok
+            pair = check.inspect(frame)
+            assert pair["pair"] and pair["fit"] == "accepted"
+            assert pair["rail_mm"] == pytest.approx(offset * 1000, abs=4)
             state, _ = pipeline.process(frame, cam.timestamp)
             rig = state["rig"]
             assert rig["status"] == "tracked"
@@ -272,9 +390,9 @@ def test_three_tags_register_the_game_from_pixels_without_a_zero(monkeypatch):
             assert rig["hoop_offset_m"] == pytest.approx(offset, abs=.003)
             assert state["launcher"]["yaw_deg"] == pytest.approx(rig["yaw_deg"], abs=.01)
             markers = cam.ground_truth["markers"]
-            assert {m["id"] for m in markers.values()} == {7, 8, 9}
+            assert {m["id"] for m in markers.values()} == {2, 6, 7}
             for m in markers.values():
-                assert m["size_m"] == .036
+                assert m["size_m"] == (.036 if m["id"] == 7 else .040)
                 np.testing.assert_allclose(rig["corners_px"][str(m["id"])],
                                            m["corners_px_amodal"], atol=2.)
             rim = sim.hoop_state("red")["rim_center_world"]

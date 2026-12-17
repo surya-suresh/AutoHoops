@@ -1,4 +1,4 @@
-"""Camera, four-state controller and dashboard. Defaults to a mock Pico."""
+"""Camera, preload and yaw controller, and dashboard. Defaults to a mock Pico."""
 import argparse
 import json
 import math
@@ -7,6 +7,7 @@ from threading import Event, Thread
 import time
 
 from .config import load_config, make_policy, validate, vision_config, vision_module
+from .control import preload_confirmed
 from .dashboard import dashboard
 from .session import RunLog, Session
 from .stream import LiveVision, Observation
@@ -30,7 +31,7 @@ def options(argv=None):
     p.add_argument("--horizon-s", type=float, help="Command to rim crossing in seconds")
     p.add_argument("--arm-once", action="store_true", help="Mock only, request once on a confirmed ball")
     p.add_argument("--port", help="Physical Pico USB serial port, requires a calibrated live camera")
-    p.add_argument("--show", action="store_true", help="Show dashboard with A/S/R/Q controls")
+    p.add_argument("--show", action="store_true", help="Show dashboard with A/S/R/Q controls. K toggles the checkerboard in mock mode.")
     args = p.parse_args(argv)
     webcam = args.source is None or args.source.isdecimal()
     if args.port and (not args.config or args.states or args.arm_once or not webcam):
@@ -73,6 +74,7 @@ class Operator:
         self.quit, self.stop, self.reset, self.launch = Event(), Event(), Event(), Event()
         self.max_age_s = max_age_ms / 1000
         self.requested_at = None
+        self.show_board = False
 
     def key(self, key):
         if key in (ord("q"), 27):
@@ -102,34 +104,56 @@ class Operator:
         return None
 
 
-def press_allowed(op, stream, item, controller, shared):
-    """Check again after the blocking USB ticket exchange."""
+def press_allowed(op, stream, item, controller, shared, *, preload=False):
+    """A newer camera sample may veto either stroke after the USB ticket exchange."""
     if (op.stop.is_set() or op.quit.is_set() or stream.error or stream.raw.closed
             or (not shared and (time.monotonic() - item.read_s)*1000 > controller.max_age_ms)):
         return False
     latest = stream.latest
-    if latest is item:
-        return True
     if latest is None:
+        return False
+    if latest is not item and not 0 < latest.t_s - item.t_s <= controller.max_age_ms / 1000:
         return False
     state = latest.state
     launcher = state.get("launcher") or {}
     yaw = launcher.get("yaw_deg")
-    return (state.get("schema") == 2 and 0 < latest.t_s - item.t_s <= controller.max_age_ms / 1000
+    if not (state.get("schema") == 2
             and (state.get("rig") or {}).get("status") == "tracked"
             and (state.get("hoop") or {}).get("observed") is True
-            and launcher.get("status") == "tracked" and launcher.get("lever") == "rest"
+            and launcher.get("status") == "tracked"
             and launcher.get("ball_in_cup") is True and type(yaw) in (int, float)
-            and math.isfinite(yaw) and abs(yaw - controller.target) <= controller.pid.tolerance)
+            and math.isfinite(yaw) and abs(yaw) <= controller.pid.limit):
+        return False
+    # A brief release might be over by the time the USB ticket arrives.
+    released = launcher.get("last_release_t_s")
+    if released is not None and (type(released) not in (int, float)
+                                 or not math.isfinite(released) or released > item.t_s):
+        return False
+    if preload:
+        start = (item.state.get("launcher") or {}).get("yaw_deg")
+        return (launcher.get("lever") == "rest" and type(start) in (int, float)
+                and abs(yaw - start) <= controller.pid.tolerance)
+    if latest is not item:
+        # This sample hasn't passed through the PID settle check yet.
+        rate = launcher.get("yaw_rate_deg_s")
+        if type(rate) not in (int, float) or not abs(rate) <= controller.pid.settle_rate:
+            return False
+    return (preload_confirmed(launcher) and controller.target is not None
+            and abs(yaw - controller.target) <= controller.pid.tolerance)
 
 
-def show(vision, op, snapshot):
+def show(vision, op, snapshot, *, hardware=False):
     if snapshot:
         item, game, metrics = snapshot
         if item.image is not None:
-            image = dashboard(item.image, item.state, game, metrics, vision.draw)
+            image = dashboard(item.image, item.state, game, metrics, vision.draw, hardware=hardware)
+            if not hardware and op.show_board:
+                image = vision.board_preview(item.image, image)
             vision.cv2.imshow("AutoHoops", image)
     key = vision.cv2.waitKey(1) & 255
+    if key == ord("k") and not hardware:
+        op.show_board = not op.show_board
+        return
     if key == ord("a") and (not snapshot or snapshot[1]["game_state"] != "ball_in"
                             or snapshot[2].get("stale")):
         return
@@ -157,6 +181,7 @@ def run_live(camera, pipeline, shared, session, vision, preview_fps):
                     if not shared:
                         session.tick(time.monotonic())
                     continue
+                session.link.preload_guard = lambda: press_allowed(op, stream, item, controller, shared, preload=True)
                 session.link.press_guard = lambda: press_allowed(op, stream, item, controller, shared)
                 now = item.t_s if shared else time.monotonic()
                 session.sample(item, now, stream.stats(), op.take())
@@ -172,7 +197,7 @@ def run_live(camera, pipeline, shared, session, vision, preview_fps):
         try:
             if preview_fps:
                 while not op.quit.wait(1 / preview_fps):
-                    show(vision, op, session.display)
+                    show(vision, op, session.display, hardware=session.hardware)
             else:
                 while not op.quit.wait(.1):
                     pass

@@ -129,9 +129,11 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
             and red_fraction[orange_fraction.argmax()] < cup.get('loaded_max_red', .45)):
         loaded = True
         edge = uv[:, None] + circles
-    elif (orange_fraction.max() < cup.get('empty_max_orange', .23)
+    elif (orange_fraction.max() < cup.get('loaded_min_orange', .45)
           and red_fraction.max() >= cup.get('empty_min_red', .55)):
-        loaded = False
+        # On departure the ball can still cover part of the cup while the
+        # red lip is clearly visible. Fit the lip independently of occupancy.
+        loaded = False if orange_fraction.max() < cup.get('empty_max_orange', .23) else None
     else:
         return None, None, None
 
@@ -167,6 +169,11 @@ def _validate_thresholds(marker):
     lever = marker.get('lever', {})
     if not 0 <= lever.get('release_deg', 1) < lever.get('press_deg', 3) <= ANGLES[-1]:
         raise ValueError('Lever thresholds must satisfy 0 <= release_deg < press_deg <= 7')
+    lo, hi = lever.get('preload_min_deg', 3), lever.get('preload_max_deg', 5)
+    if (type(lo) is not int or type(hi) is not int or
+            not lever.get('release_deg', 1) < lo <= hi <= ANGLES[-1] or
+            hi < lever.get('press_deg', 3)):
+        raise ValueError('Preload needs an observable integer lever range above release and including a press')
     if not (0 < lever.get('min_edge_score', 75) < np.inf
             and 0 <= lever.get('min_score_span', 20) < np.inf):
         raise ValueError('Invalid launcher.lever edge thresholds')
@@ -188,6 +195,8 @@ class LauncherTracker:
         lever = marker.get('lever', {})
         self.press_deg = lever.get('press_deg', 3)
         self.release_deg = lever.get('release_deg', 1)
+        self.preload_min_deg = lever.get('preload_min_deg', 3)
+        self.preload_max_deg = lever.get('preload_max_deg', 5)
         self.yaw_rate = MeasuredRate(marker.get('rate_window_s', .1), marker['max_gap_s'])
         if self.layout:
             self.hoop_rate = MeasuredRate(cfg['references'].get('rate_window_s', .1),
@@ -247,6 +256,12 @@ class LauncherTracker:
                                  pivot_camera_m=self.pose.pivot.tolist(), yaw_deg=yaw,
                                  ball_in_cup=loaded, lever_deg=angle, cup_px=cup)
         state['lever'] = self.phase(state['lever_deg'], t)
+        # Only the current image can confirm the hold. A servo command or the
+        # hysteresis of phase() alone is insufficient evidence of lever travel.
+        state['preload_observed'] = (state['ball_in_cup'] is True and state['lever'] == 'press'
+                                     and self.preload_min_deg <= state['lever_deg'] <= self.preload_max_deg)
+        state['preload_exceeded'] = (state['lever_deg'] is not None
+                                    and state['lever_deg'] > self.preload_max_deg)
         state['last_release_t_s'] = self.last_release_t_s
         state['yaw_rate_deg_s'] = self.yaw_rate.update(t, state['yaw_deg'])
         if self.rig is not None:

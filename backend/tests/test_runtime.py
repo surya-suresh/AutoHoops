@@ -11,16 +11,20 @@ import numpy as np
 
 from backend.config import load_config, vision_config
 from backend.dashboard import dashboard
-from backend.run import Operator, configure, main, options, press_allowed, run_live
+from backend.run import Operator, configure, main, options, press_allowed, run_live, show
 from backend.session import Session
 from backend.stream import Observation
 from backend.transport import DryRun
 
 
-def observation(i, *, present=True, lever="rest", yaw=0.0):
+def observation(i, *, present=True, lever="rest", yaw=0.0, preloaded=False):
     t = i / 30
+    if preloaded:
+        lever = "press"
     state = dict(schema=2, t_s=t, rig=dict(status="tracked"), hoop=dict(observed=True),
-                 launcher=dict(status="tracked", lever=lever, ball_in_cup=present, yaw_deg=yaw))
+                 launcher=dict(status="tracked", lever=lever, lever_deg=4. if preloaded else 0.,
+                               preload_observed=preloaded, ball_in_cup=present, yaw_deg=yaw,
+                               yaw_rate_deg_s=0.))
     return Observation(i, t, t, None, state, t + .005)
 
 
@@ -59,7 +63,9 @@ class RuntimeTests(unittest.TestCase):
     def test_invalid_tuning_and_mismatched_intrinsics(self):
         for values in (dict(pid=dict(p=.4)), dict(yaw=dict(limit_deg=40)),
                        dict(pid=dict(ki=float("nan"))), dict(ball=dict(empty_frames=1.5)),
-                       dict(communication=dict(max_age_ms=151)), dict(profiles=dict(real={}))):
+                       dict(communication=dict(max_age_ms=151)), dict(profiles=dict(real={})),
+                       dict(fsm=dict(max_hold_s=5)), dict(fsm=dict(preload_frames=1.5)),
+                       dict(fsm=dict(preload_timeout_s=5)), dict(fsm=dict(recovery_timeout_s=.2))):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 load_config("physical", self.write(values))
         self.cfg["camera"]["height"] = 480
@@ -96,11 +102,24 @@ class RuntimeTests(unittest.TestCase):
         game.target = 0.
         stream = Mock(error=None)
         stream.raw.closed = False
-        item = observation(4)
+        item = observation(4, preloaded=True)
         stream.latest = observation(5)
+        self.assertTrue(press_allowed(op, stream, observation(4), game, True, preload=True))
+        stream.latest = observation(5, yaw=25)
+        self.assertFalse(press_allowed(op, stream, observation(4), game, True, preload=True))
+        self.assertFalse(press_allowed(op, stream, item, game, True))
+        stream.latest = observation(5, preloaded=True)
         self.assertTrue(press_allowed(op, stream, item, game, True))
-        for newer in (observation(5, present=False), observation(5, lever="press"),
-                      observation(5, yaw=1.2), observation(6, yaw=None), observation(16), None):
+        self.assertFalse(press_allowed(op, stream, item, game, True, preload=True))
+        for key, value in [("yaw_rate_deg_s", 12.), ("yaw_rate_deg_s", float("nan")),
+                           ("lever_deg", None), ("preload_exceeded", True),
+                           ("last_release_t_s", (item.t_s + stream.latest.t_s) / 2)]:
+            stream.latest = observation(5, preloaded=True)
+            stream.latest.state["launcher"][key] = value
+            self.assertFalse(press_allowed(op, stream, item, game, True))
+        for newer in (observation(5, present=False, preloaded=True), observation(5, lever="press"),
+                      observation(5, preloaded=True, yaw=1.2), observation(6, preloaded=True, yaw=None),
+                      observation(16, preloaded=True), None):
             stream.latest = newer
             self.assertFalse(press_allowed(op, stream, item, game, True))
         stream.latest = item
@@ -113,14 +132,15 @@ class RuntimeTests(unittest.TestCase):
         for i in range(5):
             item = observation(i)
             self.session.sample(item, item.t_s)
-        self.assertEqual(self.link.status(), "tracking")
+        self.assertEqual(self.link.status(), "preloading")
         self.session.tick(item.t_s + .16)
         self.assertEqual(self.session.summary()["fault"], "camera_timeout")
-        self.assertEqual(self.link.status(), "idle")
+        self.assertEqual(self.link.status(), "returning")
         self.assertTrue(self.session.display[2]["stale"])
         self.session.sample(observation(10, present=None), 10/30, action="reset")
         self.assertEqual(self.session.summary()["fault"], "camera_timeout")
-        self.session.sample(observation(11), 11/30, action="reset")
+        self.session.sample(observation(16), 16/30, action="reset")
+        self.assertEqual(self.link.status(), "idle")
         self.assertIsNone(self.session.summary()["fault"])
         self.assertFalse(self.session.last["authorized"])
 
@@ -138,6 +158,16 @@ class RuntimeTests(unittest.TestCase):
         camera.release.assert_called_once()
         self.assertFalse(self.link.driver.enabled)
 
+    def test_cancel_starts_return_at_current_camera_time(self):
+        for i in range(15):
+            self.session.sample(observation(i, preloaded=i >= 10), i/30)
+        self.assertEqual(self.session.last["game_state"], "aiming")
+        held = self.link.game.depth
+        out = self.session.sample(observation(15, preloaded=True), .5, action="stop")
+        self.assertEqual(out["phase"], "returning")
+        self.assertEqual(self.link.game.depth, held)
+        self.assertEqual(out["launches"], 0)
+
     def test_dashboard_never_writes_to_vision_input(self):
         image = np.zeros((720, 1280, 3), np.uint8)
         def draw(frame, state, show_diagnostics):
@@ -148,13 +178,29 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(result[:, :1280].all())
         self.assertGreater(result.shape[1], image.shape[1])
 
+    def test_checkerboard_toggle_only_runs_on_mock_preview(self):
+        vision = Mock()
+        vision.draw.side_effect = lambda frame, *args, **kwargs: frame
+        vision.cv2.waitKey.side_effect = [ord("k"), -1, -1, ord("k")]
+        op = Operator(100)
+        item = Mock(image=np.zeros((720, 1280, 3), np.uint8), state={})
+        snapshot = (item, self.session.last, {"link": "MOCK"})
+        show(vision, op, snapshot)
+        vision.board_preview.assert_not_called()
+        show(vision, op, snapshot)
+        self.assertIs(vision.board_preview.call_args.args[0], item.image)
+        show(vision, op, snapshot, hardware=True)
+        show(vision, op, snapshot, hardware=True)
+        vision.board_preview.assert_called_once()
+        self.assertIsNone(op.take())
+
     def test_cli_round_trip_uses_observations_only(self):
         path = self.path / "states.jsonl"
         rows = []
         for i in range(40):
-            state = observation(i, present=i < 18,
-                                lever="release" if i == 18 else "press" if 10 <= i < 18 else "rest").state
-            state.update(prediction=dict(x_px=320, target_t_s=state["t_s"]+.706))
+            state = observation(i, present=i < 23, preloaded=10 <= i < 23,
+                                lever="release" if i == 23 else "rest").state
+            state.update(prediction=dict(x_px=320, target_t_s=state["t_s"]+.466))
             state["hoop"]["velocity_ready"] = True
             rows.append(json.dumps(state))
         path.write_text("\n".join(rows))
@@ -175,5 +221,9 @@ class RuntimeTests(unittest.TestCase):
             logged = [json.loads(line) for line in path.read_text().splitlines()]
             self.assertEqual([r["vision"] for r in logged], list(map(json.loads, rows)))
             self.assertTrue(any(r["transition"] for r in logged))
+            if expected:
+                self.assertEqual({r["game"]["game_state"] for r in logged}, {
+                    "waiting_for_ball", "ball_in", "preloading", "aiming",
+                    "ready", "release", "launched", "recovering"})
             self.assertIn("pid", logged[-1]["game"])
             self.assertEqual(logged[-1]["metrics"]["age_ms"], 0)

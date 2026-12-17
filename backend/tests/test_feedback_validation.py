@@ -23,6 +23,7 @@ class Tabletop:
         # Camera intervals vary around 30 fps, independently of servo ticks.
         stop = self.ms + (26, 33, 41, 36, 30)[index % 5]
         lever = "rest"
+        depth = 0.
         while self.ms < stop:
             dt = min(5, stop - self.ms)
             self.ms += dt
@@ -39,9 +40,11 @@ class Tabletop:
                 elif depth > .25:
                     lever = "press"
 
+        angle = 7 * depth if lever == "press" else 0.
         return dict(schema=2, t_s=self.ms / 1000, rig=dict(status="tracked"),
                     hoop=dict(observed=True), launcher=dict(
                         status="tracked", yaw_deg=self.yaw + .06 * math.sin(index * 1.5),
+                        lever_deg=angle, preload_observed=3 <= angle <= 5,
                         ball_in_cup=self.release_yaw is None, lever=lever))
 
 
@@ -100,8 +103,8 @@ class FeedbackValidation(unittest.TestCase):
                         self.assertEqual(rig.link.driver.samples[-1][0], held)
                     if rig.release_yaw is None:
                         self.assertEqual(out["launches"], 0)
-                self.assertEqual(states, ["waiting_for_ball", "ball_in", "loaded",
-                                          "launched", "waiting_for_ball"])
+                self.assertEqual(states, ["waiting_for_ball", "ball_in", "preloading", "aiming",
+                                          "ready", "release", "launched", "recovering", "waiting_for_ball"])
                 self.assertIsNotNone(rig.release_yaw)
                 self.assertAlmostEqual(rig.release_yaw, target, delta=1.)
                 # An open-loop command equal to target leaves the full bias.
@@ -122,8 +125,9 @@ class FeedbackValidation(unittest.TestCase):
             if i == 3:
                 self.assertTrue(game.request_launch())
         self.assertTrue(any(yaw > 0 for yaw, _ in rig.link.driver.samples))
-        self.assertTrue(all(depth == 0 for _, depth in rig.link.driver.samples))
-        self.assertEqual(out["fault"], "arm_timeout")
+        self.assertEqual(max(depth for _, depth in rig.link.driver.samples), rig.link.game.preload_depth)
+        self.assertEqual(out["fault"], "hold_timeout")
+        self.assertEqual(out["game_state"], "fault")
         self.assertFalse(game.request_launch())
         self.assertFalse(rig.link.driver.enabled)
 
@@ -136,7 +140,7 @@ class FeedbackValidation(unittest.TestCase):
                 previous = None
                 for i in range(70):
                     frame = rig.frame(i)
-                    if frame["launcher"]["lever"] == "press" and not interrupted:
+                    if rig.link.game.phase == "pressing" and not interrupted:
                         interrupted = True
                         if loss == "board":
                             frame["rig"]["status"] = "partial"

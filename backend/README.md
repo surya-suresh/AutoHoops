@@ -14,7 +14,8 @@ rendered checks require a GPU.
 
 ```sh
 PY=autohoops-sim/.venv/bin/python
-"$PY" -B -m backend.check_sim --moving --video output/vision/backend-moving.mp4 --raw-video output/vision/backend-raw.mp4
+"$PY" -B -m backend.check_sim --moving --video output/vision/backend-moving.mp4 --raw-video output/vision/backend-raw.avi
+"$PY" -B -m backend.check_sim --moving --cancel-at aiming --video output/vision/backend-cancel.mp4
 "$PY" -B -m backend.check_sim --offset-mm 15
 "$PY" -B -m backend.check_sim --moving --phase-s 1.91 --seed 51
 ```
@@ -22,11 +23,12 @@ PY=autohoops-sim/.venv/bin/python
 [check_sim.py](check_sim.py) feeds **camera images and timestamps** through
 the same pipeline, policy, PID, state machine and Pico controller as a real
 run. Mock PWM and acknowledged commands drive the simulated mechanism.
-Ground truth checks the outcome independently. A pass requires all four
+Ground truth checks the outcome independently. A successful shot requires all eight
 game states, one accepted press, one visually confirmed release, one scored
 basket and a completed return with PWM off. Servo tracking must agree
 within 0.2° yaw and 4% of lever travel. The stationary check selects the
-rail policy. The moving check uses the configured policy.
+rail policy. The moving check uses the configured policy. The cancellation
+check requires the ball to stay seated through the return with zero presses.
 
 To watch a live simulator stream, start `autohoops-sim/launch.sh mechanism --stream`
 and run the first line below in a second terminal. Video, shared memory and
@@ -35,7 +37,7 @@ logs are one-way inputs. The simulated game only responds to the backend in
 
 ```sh
 autohoops-sim/.venv/bin/python -B -m backend.run --source sim:autohoops_cam --show
-autohoops-sim/.venv/bin/python -B -m backend.run --sim-rig --source output/vision/backend-raw.mp4 --show --arm-once
+autohoops-sim/.venv/bin/python -B -m backend.run --sim-rig --source output/vision/backend-raw.avi --show --arm-once
 autohoops-sim/.venv/bin/python -B -m backend.run --sim-rig --states output/vision/runs/RUN_ID/frames.jsonl --arm-once
 ```
 
@@ -43,6 +45,9 @@ Replace `RUN_ID` with a logged run. JSONL replay consumes the recorded vision
 observations and recomputes decisions. It ignores recorded operator actions.
 `--arm-once` makes one request at the first eligible observation with mock
 servos. Without it, use **A** in the preview. JSONL has no images to display.
+Use `--raw-video` with an AVI or MKV extension for lossless FFV1 camera frames.
+MP4 is useful for viewing. Lossy compression can change yaw rate enough to
+shift the ready decision by a frame. Use JSONL to replay the original cues.
 
 ## What the operator sees
 
@@ -51,22 +56,34 @@ yaw, target, servo command, error, PID terms, rail position, speed, forecast
 and timing. Positive yaw turns the cup toward the red player's left at the rim.
 A positive rail offset moves the rim toward that player's right.
 
+With mock servos and `--show`, press **K** to toggle a live checkerboard
+overlay. The preview marks 40 inner corners on the 9 × 6 iPad pattern or
+54 on the 10 × 7 printed pattern. The check only runs in the preview and is
+disabled during Pico operation. To capture views and save a lens fit,
+use the [camera calibration window](../vision_detection/RIG.md#mount-and-calibrate).
+
 | Game state | Entry and next cue |
 | --- | --- |
 | `waiting_for_ball` | Initial or recovered state. Wait for three consecutive observations of a seated ball with the lever resting. |
-| `ball_in` | **A** authorizes one cycle with fresh observations of the tags, rim, cup and launcher. Yaw follows the forecast. A short occupancy dropout cannot authorize motion. |
-| `loaded` | Yaw has stayed within 0.7° and at or below 4°/s for at least 80 ms, the forecast window is open and the Pico accepted the press. Yaw is held during the stroke. |
-| `launched` | A lever release after this press and three empty-cup observations confirm departure. Once the lever rests, the Pico is idle and 200 ms have passed since confirmation, return to waiting. A new ball requires another request. |
+| `ball_in` | Both servos stay idle. **A** authorizes one cycle with a fresh seated ball, lever at rest, all three tags, a visible rim and a valid target. Recheck before moving. |
+| `preloading` | Hold the measured yaw and move the lever toward its intermediate position. Wait for the Pico to report tracking and the camera to see three consecutive in-range observations with the ball seated. |
+| `aiming` | Hold the preload. The camera measures launcher yaw and the PID follows the forecast target. Require error within 0.7° and speed at or below 4°/s for 80 ms. |
+| `ready` | Keep checking alignment. Return to aiming if it drifts. On a subsequent settled sample with the forecast window open, request one final press. |
+| `release` | The Pico accepted the press and holds yaw while finishing the stroke. Watch for a lever release timestamp after the command and three consecutive empty-cup observations. |
+| `launched` | Both visual cues confirmed departure. Increment the launch count once and enter recovery on the next observation. |
+| `recovering` | Wait for a resting lever, idle Pico and 200 ms since confirmed launch. A cancelled preload also returns through recovery. Recheck occupancy from scratch. |
+| `fault` | Stop motion and latch the reason, for example lost tracking, lever overtravel before the press, an unexpected release or a timeout. Resolve the cause before resetting. |
 
 The game state and Pico phase are separate. The Pico moves through
-`idle → tracking → pressing → returning → parking → idle`. A press ACK
+`idle → preloading → tracking → pressing → returning → parking → idle`. A press ACK
 alone never increments the launch count. A launch does not establish a basket.
 
-**S** cancels and returns the lever. **R** clears a recoverable fault only
+**S** cancels a preload and requests return to rest. **R** clears a recoverable fault only
 when tracking has recovered, the lever is resting and the Pico is idle.
 **Q** or Escape exits. Lost cues during aiming, a stalled camera or an
-unconfirmed departure cancel the cycle. A cancellation during a press
-cannot recall a ball that has already left. A USB fault requires reconnecting.
+unconfirmed departure cancel the cycle. After the Pico accepts `PRESS`,
+the ball can leave before a stop or the 300 ms watchdog takes effect.
+Interrupting a press latches a fault. A USB fault requires reconnecting.
 A request does not carry over to the next ball.
 
 ## Tune from simulation to the physical rig
@@ -86,8 +103,10 @@ Use `--config` for the separate lens and vision calibration.
 | `yaw.limit_deg / rate_deg_s` | ±30°, 120°/s. Host travel and slew limits. Check physical endpoints and rate separately on the Pico. |
 | `yaw.tolerance_deg / max_settle_rate_deg_s / settle_ms` | 0.7°, 4°/s, 80 ms. Hold the last command in tolerance and keep checking the moving target and measured speed. |
 | `ball.present_frames / empty_frames` | 3 / 3. Count consecutive control observations. At 60 FPS consider increasing these counts if the same time filter is needed. |
-| `fsm.arm_timeout_s / launch_timeout_s / cooldown_s` | 4.8 s to align, 0.9 s to confirm release and empty cup, 0.2 s minimum after confirmation. |
-| `prediction.policy / horizon_s / period_s` | `cam`, 0.706 s from observation to rim crossing, 2.831 s per measured cycle. |
+| `fsm.preload_frames / preload_timeout_s / max_hold_s` | 3 in-range samples, 0.8 s to verify preload, 4.2 s maximum hold from Pico tracking. |
+| `fsm.arm_timeout_s / launch_timeout_s` | 4.8 s total authorization to press, 0.9 s to confirm release and empty cup. |
+| `fsm.cooldown_s / recovery_timeout_s` | 0.2 s minimum after confirmation, 1.2 s maximum to recover. |
+| `prediction.policy / horizon_s / period_s` | `cam`, 0.466 s from the final press observation to rim crossing in simulation, 2.831 s per measured cycle. |
 | `prediction.max_fit_error_m / max_spread_m` | 0.004 m fit RMS and 0.008 m forecast spread. Ambiguous fits keep the press window closed. |
 | `prediction.fit_sinusoid` | Disabled. Enables the optional vision model for pixel forecasts. The cam policy uses the recorded motion curve. |
 | `communication.baud / ack_timeout_ms / max_age_ms` | 115200, 80 ms per reply, 150 ms observation age. The Pico also checks ticket age. |
@@ -99,7 +118,7 @@ camera in both modes and change only the physical timing estimate.
 ```json
 {
   "camera": {"fps": 60},
-  "profiles": {"physical": {"prediction": {"horizon_s": 0.73}}}
+  "profiles": {"physical": {"prediction": {"horizon_s": 0.50}}}
 }
 ```
 
@@ -123,22 +142,36 @@ camera in both modes and change only the physical timing estimate.
    measured speed and dwell before tightening the tolerance.
 4. Measure the time from a camera observation used for a press to the ball
    crossing the rim. Include camera buffering, processing, USB, lever delay
-   and flight. Set `prediction.horizon_s` or `--horizon-s` accordingly.
+   and flight. At 60% preload the simulated 400 ms stroke has already run
+   for 240 ms. It takes about 107 ms more to trip the cam and 360 ms for the
+   ball to reach rim height. Replace that estimate with the measured value
+   in `profiles.physical.prediction.horizon_s` or use `--horizon-s`.
    Measure several full backboard cycles before changing `period_s`.
    Verify the timing and tracking at both reversals.
 
 ## Pico setup
 
 1. Install [MicroPython for Pico 2 W](https://micropython.org/download/RPI_PICO2_W/).
-2. Edit [pico/settings.py](pico/settings.py). GP2 for yaw, GP4 for press
-   and 50 Hz are examples. Check the servo specifications, use a servo-rated
+2. Edit [pico/settings.py](pico/settings.py) for the two DS3218 180° positional
+   servos. GP2 for yaw, GP4 for press and 50 Hz are starting settings.
+   The 180° rating describes shaft travel. The ±30° yaw limit describes
+   the launcher linkage. Check the servo specifications, use a servo-rated
    external supply with common ground and verify unloaded travel before
    attaching the linkage. Measure `YAW_US` at −30°, center and +30° and
-   `PRESS_US` at rest and full down, in microseconds. Either direction
-   works. **Both tuples ship unset and PWM stays disabled until calibrated.**
+   `PRESS_US` at rest, preload and full down, in microseconds. Each tuple
+   must increase or decrease strictly. **Both tuples ship unset and
+   `PRELOAD_VERIFIED` defaults to false.** PWM stays disabled until all
+   three settings are supplied. Verify that the loaded lever holds and can
+   reverse from every point up to preload without releasing the ball before
+   setting `PRELOAD_VERIFIED = True`. If it cannot, leave this mode disabled.
+   `PRELOAD_DEPTH` sets the fraction of stroke time to reach the measured
+   preload pulse. The initial 0.60 is a simulation estimate. Match the
+   vision `launcher.lever.preload_min_deg` and `preload_max_deg` to that
+   lever position across yaw. The Pico separately limits hold via `MAX_HOLD_MS`.
    Measure `YAW_RATE_DEG_S`, `DOWN_MS` and `UP_MS` (initially 120, 400 and
    200). Choose a confirmation timeout long enough for the measured stroke.
-3. Copy all four files to the board, including the updated `STATUS` handler.
+3. Copy all four files to the board together. The new host requires the
+   `PRELOAD` firmware command and a matching calibration.
    Back up existing programs first. These commands replace matching files.
    Close serial monitors before starting the host.
 
@@ -179,9 +212,9 @@ by control. JSONL replay bypasses vision. Its latency is zero.
 (cd vision_detection && ../autohoops-sim/.venv/bin/python -B -m unittest discover -s tests -q)
 autohoops-sim/launch.sh test
 autohoops-sim/launch.sh check-vision --log ../output/vision/pid-check.json --states ../output/vision/pid-check.jsonl
-"$PY" -B -m backend.benchmark output/vision/backend-raw.mp4 --fps 30
-"$PY" -B -m backend.benchmark output/vision/backend-raw.mp4 --fps 60
-"$PY" -B -m backend.benchmark output/vision/backend-raw.mp4 --fps 30 --consumer-ms 80 --duration 10
+"$PY" -B -m backend.benchmark output/vision/backend-raw.avi --fps 30
+"$PY" -B -m backend.benchmark output/vision/backend-raw.avi --fps 60
+"$PY" -B -m backend.benchmark output/vision/backend-raw.avi --fps 30 --consumer-ms 80 --duration 10
 ```
 
 The benchmark cycles up to 90 predecoded, unannotated 720p simulator frames
@@ -228,7 +261,8 @@ if operator_requested_one_shot:
 ```
 
 The CLI uses [Session](session.py) to coordinate this API. The older
-`VisionController` adapter is retained for existing imports. A replacement
+`VisionController` adapter delegates to the same controller. Its `arm()`
+requires an eligible `ball_in` observation. A replacement
 link implements `advance(now_s)`, `send(action, yaw_centidegrees, age_ms)`,
 `status()` and `stop()`. A Pico output driver implements `write(yaw_deg, depth)`
 and `off()`, with depth between 0 and 1.
@@ -241,11 +275,15 @@ once and expects `ACK <ticket> <phase>`. A new query supersedes the last
 ticket. `STOP` returns `STOPPED` immediately. `STATUS` reports the actual phase
 without feeding the watchdog. A return can still be in progress after STOP.
 
-`ARM` starts tracking, `TRACK` adjusts yaw and `PRESS` requests the cycle.
+`PRELOAD` starts the partial stroke at the measured yaw. During preloading
+`TRACK` must keep that yaw fixed. Once tracking, it adjusts yaw at the held
+depth. `PRESS` requests the remaining stroke. The host checks for newer
+camera evidence and cancellation after obtaining a ticket for either stroke.
 An explicit `moving` response requires new observations and another dwell.
 After acceptance, `KEEP` confirms continuing observations during the
 stroke. A lost ACK never causes an automatic retry. Malformed commands
 cancel motion. Pico limits are ±30°, 80 ms settling, 150 ms estimated
-observation age, 300 ms communications watchdog and 5 s tracking timeout.
+observation age, 300 ms communications watchdog, 4.5 s default hold limit
+and 5 s total authorization. Heartbeats cannot extend these last two limits.
 At idle both PWM outputs are off. Legacy `vision.py --serial` telemetry
 cannot actuate this controller.

@@ -103,6 +103,11 @@ class RedLaneShot:
         drive = self.drive
         if not drive or self.phase(t) not in ("loaded", "pressing"):
             return
+        if drive.state.phase == "unloading" and self.phase(t) == "pressing":
+            # STOP before the cam trip cancels the pending takeoff. Do this
+            # before advance() can step across the previously scheduled time.
+            self.fired_at = self.pressed_at = None
+            self.attempts -= 1
         if self.phase(t) == "loaded":
             self.fired_at = self.pressed_at = None
             # A program may also start the motor directly through drive.fire().

@@ -2,16 +2,19 @@
 import argparse,json
 from pathlib import Path
 import cv2,numpy as np
+from checkerboard import MIN_VIEWS, detect_board, draw_board
 from detection import detect
 from launcher import RigPose, marker_corners
 from markers import MarkerDetector, RigLayout
-from vision import open_source, rig_config
+from vision import open_source, read_config, rig_config
 
 
 def calibrate_lens(cfg, board, views):
     """Fit intrinsics from a flat checkerboard. Only the square aspect matters."""
-    if len(views) < 10:
-        raise ValueError('Collect at least 10 varied checkerboard views first')
+    if len(views) < MIN_VIEWS:
+        raise ValueError(f'Collect at least {MIN_VIEWS} varied checkerboard views first')
+    if not board or any(len(view) != board[0] * board[1] for view in views):
+        raise ValueError('All views must have the same complete inner-corner grid')
     points = np.zeros((board[0] * board[1], 3), np.float32)
     points[:, :2] = np.mgrid[:board[0], :board[1]].T.reshape(-1, 2)
     camera = cfg['camera']
@@ -52,21 +55,24 @@ def main():
     p.add_argument('--source', default='0')
     p.add_argument('--config', help='Start from a saved config')
     p.add_argument('--rig', action='store_true', help='Start from rev3.3 defaults')
-    p.add_argument('--board', nargs=2, type=int, default=(9, 6), metavar=('COLS', 'ROWS'),
-                   help='Inner checkerboard corners for lens calibration')
+    p.add_argument('--board', nargs=2, type=int, metavar=('COLS', 'ROWS'),
+                   help='Require this inner-corner grid. Auto-detects 8 5 (iPad) or 9 6 (PDF) by default.')
     p.add_argument('--output', default='config_local.json')
     a = p.parse_args()
     cfg = rig_config() if a.rig else json.loads(Path(__file__).with_name('config.json').read_text())
     if a.config:
-        cfg = json.loads(Path(a.config).read_text())
+        cfg = read_config(a.config)
     rig = 'launcher' in cfg
-    views = []
+    if a.board and min(a.board) < 3:
+        p.error('Each checkerboard dimension must have at least 3 inner corners')
+    requested = tuple(sorted(a.board, reverse=True)) if a.board else None
+    board, views, rms = requested, [], None
     cap, live = open_source(a.source, cfg)
     print('H selects hoop color | B ball color | R hoop region | T ball region | O rim offset | S save | Q quit')
     if rig:
         detector = MarkerDetector(cfg['launcher'])
         layout = RigLayout(cfg) if 'references' in cfg else None
-        print('C captures a checkerboard view | I fits intrinsics | Z records a launcher-only zero')
+        print('C captures a checkerboard view | X clears views | I fits intrinsics | Z records a launcher-only zero')
     try:
         while True:
             ok,frame=cap.read()
@@ -84,25 +90,31 @@ def main():
                     cv2.putText(preview, str(key), tuple(pts[0] - [18, 4]),
                                 cv2.FONT_HERSHEY_SIMPLEX, .6, color, 2)
                 if layout:
-                    cv2.putText(preview, 'Rig ' + layout.estimate(tags)['status'], (12, 28),
+                    cv2.putText(preview, 'Rig tags / ' + layout.estimate(tags)['status'], (12, 28),
                                 cv2.FONT_HERSHEY_SIMPLEX, .7, (0, 205, 255), 2)
                 rim, _ = detect(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), cfg['hoop'])
                 if rim:
                     cv2.drawMarker(preview, (round(rim.x), round(rim.y)), (0, 255, 0))
+                size, corners = detect_board(frame, requested)
+                preview = draw_board(preview, size, corners, expected=board, captured=len(views), rms=rms)
             cv2.imshow('Calibration',preview); key=cv2.waitKey(1 if live else 30)&255
             if key in (ord('q'),27): break
-            if rig and key in map(ord, 'ciz'):
+            if rig and key in map(ord, 'cxiz'):
                 try:
                     if key == ord('c'):
-                        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                        found, corners = cv2.findChessboardCornersSB(gray, tuple(a.board))
-                        if not found:
-                            print('Checkerboard not found')
-                            continue
+                        if corners is None:
+                            raise ValueError('Show the full checkerboard before capturing')
+                        if board and size != board:
+                            raise ValueError(f'Found {size}, expecting {board} inner corners')
+                        board, rms = size, None
                         views.append(corners)
-                        print(f'Captured view {len(views)}')
+                        print(f'Captured view {len(views)} with {board[0]}x{board[1]} inner corners')
+                    elif key == ord('x'):
+                        board, views, rms = requested, [], None
+                        print('Cleared checkerboard views')
                     elif key == ord('i'):
-                        print(f'Lens fit RMS {calibrate_lens(cfg, a.board, views):.3f} px. '
+                        rms = calibrate_lens(cfg, board, views)
+                        print(f'Lens fit RMS {rms:.3f} px. '
                               'Show the rig tags or set a launcher-only zero with Z.')
                     else:
                         set_zero(cfg, frame)

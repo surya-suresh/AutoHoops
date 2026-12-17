@@ -119,12 +119,14 @@ def add_marker(M, mech, side):
     slope = (c["z_at_tower"] - c["z_at_end"]) / (x1 - x0)
     z = c["z_at_end"] + slope * (x1 - court["x"])
     frame = T(court["x"], court["y"], z + .0001) @ G.Ry(np.arctan(slope)) @ Rz(np.pi / 2)
-    _paper(M, dict(mk, id=court["id"]), "court_marker_red", "court_red", frame, "aruco_court")
+    frame = frame @ Rz(-np.radians(court.get("rotation_cw_deg", 0)))
+    _paper(M, {**mk, **court}, "court_marker_red", "court_red", frame, "aruco_court")
 
     # The backboard overlay sits just in front of the LED and travels with the rim.
     face = T(p["hoop"]["board_thickness"] + .0008, board["y"], board["z"])
     face[:3, :3] = [[0, 0, 1], [1, 0, 0], [0, 1, 0]]
-    _paper(M, dict(mk, id=board["id"]), "board_marker_red", "hoop_red", face, "aruco_board")
+    face = face @ Rz(-np.radians(board.get("rotation_cw_deg", 0)))
+    _paper(M, {**mk, **board}, "board_marker_red", "hoop_red", face, "aruco_board")
 
 
 def _paper(M, mk, name, parent, frame, semantic):

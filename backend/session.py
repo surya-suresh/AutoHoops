@@ -94,8 +94,12 @@ class Session:
 
     def sample(self, item, now, stats=None, action=None):
         if action == "stop":
-            self.controller.cancel()
             self.auto_request = False
+            # The simulated Pico last ran on the preceding camera sample.
+            # Cancel at the operator's current time, without backdating motion.
+            if not self.hardware:
+                self.controller.tick(now)
+            self.controller.cancel()
         self.link.round_trip_ms = None
         game = self.controller.update(item.state, now)
         if action == "reset" and self.controller.reset_fault():

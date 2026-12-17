@@ -12,10 +12,10 @@ from hardware import PWMServos
 
 
 def run():
-    driver = PWMServos(machine, settings.YAW_PIN, settings.PRESS_PIN,
-                       settings.YAW_US, settings.PRESS_US, MAX_YAW_DEG, settings.PWM_HZ)
+    driver = PWMServos.from_settings(machine, settings, MAX_YAW_DEG)
     try:
-        game = Controller(driver, settings.YAW_RATE_DEG_S, settings.DOWN_MS, settings.UP_MS)
+        game = Controller(driver, settings.YAW_RATE_DEG_S, settings.DOWN_MS, settings.UP_MS,
+                          settings.PRELOAD_DEPTH, settings.MAX_HOLD_MS)
         wire = Protocol(game, int.from_bytes(os.urandom(4), "little"))
         poll = select.poll()
         poll.register(sys.stdin, select.POLLIN)

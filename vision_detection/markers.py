@@ -14,6 +14,8 @@ def transform(R, p):
 
 
 def square(size):
+    if not np.isfinite(size) or size <= 0:
+        raise ValueError('Marker size_m must be a positive finite black edge length')
     return size / 2 * np.array([[-1., 1, 0], [1, 1, 0], [1, -1, 0], [-1, -1, 0]])
 
 
@@ -21,7 +23,13 @@ def mount(marker):
     """Local paper coordinates are right, up the page, out of the page."""
     tilt = np.radians(marker['tilt_deg'])
     c, s = np.cos(tilt), np.sin(tilt)
-    return transform([[0, -c, s], [1, 0, 0], [0, s, c]], marker['center_m'])
+    axes = np.array([[0, -c, s], [1, 0, 0], [0, s, c]])
+    # Positive clockwise as seen from the printed face. Rotate about the
+    # tilted paper normal, without changing the mount center or corner order.
+    angle = np.radians(marker.get('rotation_cw_deg', 0))
+    if not np.isfinite(angle):
+        raise ValueError('Invalid marker rotation_cw_deg')
+    return transform(axes @ cv2.Rodrigues(np.array([0., 0., -angle]))[0], marker['center_m'])
 
 
 class MarkerDetector:
@@ -32,17 +40,24 @@ class MarkerDetector:
         self.detector = cv2.aruco.ArucoDetector(dictionary, params)
         self.min_side = cfg['min_side_px']
 
-    def detect(self, frame):
+    def observations(self, frame):
+        """Keep duplicate and undersized diagnostics separate from usable tags."""
         corners, ids, _ = self.detector.detectMarkers(frame)
-        tags = {}
+        tags, rejected = {}, {}
         if ids is not None:
             for i, marker_id in enumerate(ids.ravel().tolist()):
                 if np.count_nonzero(ids == marker_id) != 1:
+                    rejected[marker_id] = 'duplicate'
                     continue
                 q = corners[i].reshape(4, 2).astype(float)
                 if np.min(np.linalg.norm(q - np.roll(q, 1, axis=0), axis=1)) >= self.min_side:
                     tags[marker_id] = q
-        return tags
+                else:
+                    rejected[marker_id] = 'too small'
+        return tags, rejected
+
+    def detect(self, frame):
+        return self.observations(frame)[0]
 
 
 class RigLayout:
@@ -57,8 +72,9 @@ class RigLayout:
         if len(set(self.ids)) != 3:
             raise ValueError('Each rig marker needs its own ArUco ID')
         self.floor = mount(mounts[0])
-        self.paper = square(launcher['size_m'])
-        self.corners = np.array([self.paper @ mount(m)[:3, :3].T + m['center_m'] for m in mounts])
+        self.squares = {m['id']: square(m.get('size_m', launcher['size_m'])) for m in mounts}
+        self.corners = np.array([self.squares[m['id']] @ mount(m)[:3, :3].T + m['center_m']
+                                 for m in mounts])
         self.rim = np.asarray(self.refs['rim_center_m'], float)
 
     def estimate(self, tags):
@@ -100,7 +116,8 @@ class RigLayout:
     def _fit(self, present, pixels, K, dist):
         # Seed from the fixed court tag. The other tags rotate or slide, so
         # treating all twelve points as one rigid board would bias the pose.
-        ok, rv, tv = cv2.solvePnP(self.paper, pixels[:4], K, dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+        ok, rv, tv = cv2.solvePnP(self.squares[self.ids[0]], pixels[:4], K, dist,
+                                 flags=cv2.SOLVEPNP_IPPE_SQUARE)
         if not ok:
             raise ValueError('No court pose')
         R = cv2.Rodrigues(rv)[0] @ self.floor[:3, :3].T

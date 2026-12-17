@@ -3,12 +3,31 @@ import argparse, json, math, sys, time
 from pathlib import Path
 import cv2
 import numpy as np
+from checkerboard import board_preview
 from detection import color_mask, detect
 from launcher import LauncherTracker
 from tracking import Tracker, HoopModel
 from shot import ShotEstimator
 
 SIM_SOURCE_PREFIX = 'sim:'
+
+
+def read_config(path):
+    """Upgrade only the original stock mounts, preserving the saved camera and tuning."""
+    cfg = json.loads(Path(path).read_text())
+    refs = cfg.get('references', {})
+    if (refs.get('court') == dict(id=9, center_m=[-.1461, .025, .022459], tilt_deg=4.2856)
+            and refs.get('backboard') == dict(id=8, center_m=[-.2683, 0, .2], tilt_deg=90)):
+        mounts = rig_config()['references']
+        for role in ('court', 'backboard'):
+            refs[role] = mounts[role]
+        print('Using updated court and backboard mounts with the saved lens calibration.', file=sys.stderr)
+    # Older custom mounts shared the launcher size with no in-plane rotation.
+    for role in ('court', 'backboard'):
+        if role in refs:
+            refs[role].setdefault('size_m', cfg.get('launcher', {}).get('size_m', .036))
+            refs[role].setdefault('rotation_cw_deg', 0)
+    return cfg
 
 
 def rig_config(*, simulated=False):
@@ -85,7 +104,8 @@ class VisionPipeline:
 def launcher_label(s):
     yaw = s['status'] if s['yaw_deg'] is None else f"yaw {s['yaw_deg']:+.1f} deg"
     cup = {None: 'unknown', True: 'loaded', False: 'empty'}[s['ball_in_cup']]
-    return f"ID {s['marker_id']}  {yaw}   cup {cup}   lever {s['lever']}"
+    lever = "preload range" if s.get('preload_observed') else s['lever']
+    return f"ID {s['marker_id']}  {yaw}   cup {cup}   lever {lever}"
 
 def draw(frame,state,*,show_diagnostics=True):
     if 'launcher' in state:
@@ -168,7 +188,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--source',default='0',help='Camera index, video path, or sim:<stream name>')
     ap.add_argument('--config',help='Override the default camera or simulator detection config')
-    ap.add_argument('--rig', action='store_true', help='Rev3.3 red rim and ArUco launcher profile')
+    ap.add_argument('--rig', action='store_true', help='Rev3.3 red rim and ArUco launcher profile. K toggles checkerboard preview.')
     ap.add_argument('--sim-rig', action='store_true', help='Use the fitted simulator webcam calibration for a recording')
     ap.add_argument('--log',default='vision_log.jsonl'); ap.add_argument('--headless',action='store_true')
     ap.add_argument('--masks',action='store_true'); ap.add_argument('--annotated',help='Optional output MP4 (nominal FPS)')
@@ -184,7 +204,7 @@ def main():
     if (args.rig or args.sim_rig) and not args.config:
         cfg = rig_config(simulated=simulated or args.sim_rig)
     else:
-        cfg = json.loads(Path(args.config or default_config).read_text())
+        cfg = read_config(args.config or default_config)
     pipeline = VisionPipeline(cfg)
     cap,live=open_source(args.source,cfg); ser=writer=None
     fps=cfg['camera']['fps'] if simulated else cap.get(cv2.CAP_PROP_FPS)
@@ -195,6 +215,7 @@ def main():
     arm_times = sorted(args.arm_at)
     arms = iter(arm_times)
     next_arm = next(arms, None)
+    show_board = False
     try:
         if args.serial:
             import serial
@@ -241,10 +262,11 @@ def main():
                         if not writer.isOpened(): raise RuntimeError('Could not create annotated video')
                     if writer: writer.write(out)
                     if not args.headless:
-                        cv2.imshow('AutoHoops',out)
+                        cv2.imshow('AutoHoops', board_preview(frame, out) if show_board else out)
                         if args.masks: cv2.imshow('Hoop mask',masks[0]); cv2.imshow('Ball mask',masks[1])
                         key=cv2.waitKey(1 if live else max(1,round(1000/fps))) & 0xff
                         if key in (ord('q'),27): break
+                        if key==ord('k'): show_board = not show_board
                         if key==ord('a'): pipeline.shot.arm(t)
                 if time.monotonic()-last_output>2:
                     print(f'frame={index} hoop={bool(state["hoop"] and state["hoop"]["observed"])} processing={state["processing_ms"]:.1f} ms',flush=True)

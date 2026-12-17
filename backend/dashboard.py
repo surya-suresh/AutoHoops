@@ -7,7 +7,7 @@ def _val(value, digits=1, unit=""):
     return "--" if value is None else f"{value:.{digits}f}{unit}"
 
 
-def dashboard(image, state, game, metrics, draw):
+def dashboard(image, state, game, metrics, draw, *, hardware=False):
     """Annotate a copy at the native camera resolution and add a status panel."""
     frame = draw(image.copy(), state, show_diagnostics=False)
     h, w = frame.shape[:2]
@@ -35,7 +35,9 @@ def dashboard(image, state, game, metrics, draw):
     text("AUTOHOOPS   /   REV 3.3", 32, muted, .56)
     text(game["game_state"].replace("_", " ").upper(), 73, white, .90)
     fault = game["fault"]
-    message = "ARMED" if game["authorized"] else game["phase"].upper()
+    message = "PICO   " + game["phase"].upper()
+    if game["authorized"]:
+        message += "   /   ARMED"
     if fault:
         message = "FAULT   " + fault
     if metrics.get("stale"):
@@ -43,9 +45,15 @@ def dashboard(image, state, game, metrics, draw):
         if not fault:
             message = "WAITING FOR CAMERA"
     text(message, 102, amber if fault or game["authorized"] else green)
-    row(138, "Rig tags", status, green if status == "tracked" else amber)
+    row(129, "Rig tags", status, green if status == "tracked" else amber)
     cup = {True: "ball", False: "empty", None: "unknown"}[present]
-    row(165, "Cup  /  lever", f"{cup} / {launcher.get('lever', '--')}")
+    angle = _val(launcher.get("lever_deg"), 0, " deg")
+    row(154, "Cup  /  lever", f"{cup} / {launcher.get('lever', '--')} {angle}")
+    seen = launcher.get("preload_observed") is True
+    detail = "in range" if seen else "--"
+    if game["game_state"] == "preloading":
+        detail += f"   {game['preload_count']} frames"
+    row(179, "Preload", detail, green if seen else white)
     heading(217, "YAW    /    DEGREES")
     row(245, "Measured  /  target", _val(launcher.get("yaw_deg"), 2) + " / " + _val(game["target_deg"], 2))
     row(272, "Command  /  error", _val(game["command_deg"], 2) + " / " + _val(game["error_deg"], 2))
@@ -64,5 +72,5 @@ def dashboard(image, state, game, metrics, draw):
     row(588, "USB round trip", _val(metrics.get("usb_ms"), 1, " ms"))
     row(615, "Skipped  /  capture", f"{metrics.get('capture_drops', 0)} / {metrics.get('captured', 0)}")
     heading(664, "A    Request shot       S    Cancel")
-    text("R    Reset fault          Q    Quit", 688, green, .48)
+    text("R    Reset fault      Q    Quit" + ("" if hardware else "      K    Board"), 688, green, .48)
     return out

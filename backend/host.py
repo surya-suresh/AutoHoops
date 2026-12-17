@@ -1,9 +1,9 @@
 """Vision strategy boundary and Pico links for the tabletop basketball game."""
 import math
 from pathlib import Path
-import time
 
-from .pico.controller import MAX_AGE_MS, MAX_YAW_DEG
+from .config import load_config
+from .control import GameController
 from .transport import DryRun, MockServos, SerialLink  # original public imports
 
 
@@ -19,7 +19,7 @@ def forecast_x(state, horizon_s):
 class PixelPolicy:
     """Use a signed pixel calibration measured with this camera and cup."""
 
-    def __init__(self, center_px, px_per_degree, horizon_s=.706):
+    def __init__(self, center_px, px_per_degree, horizon_s=.466):
         if not (math.isfinite(px_per_degree) and px_per_degree and math.isfinite(center_px)
                 and 0 < horizon_s <= 1):
             raise ValueError("Invalid pixel calibration or horizon")
@@ -35,7 +35,7 @@ class PixelPolicy:
 class RailPolicy:
     """Convert a forecast displacement to yaw using the observed rail geometry."""
 
-    def __init__(self, camera, horizon_s=.706):
+    def __init__(self, camera, horizon_s=.466):
         import numpy as np
         self.K = np.asarray(camera["matrix"], float)
         self.dist = np.asarray(camera["distortion"], float)
@@ -75,7 +75,7 @@ class RailPolicy:
 class CamPolicy:
     """Estimate the phase of the measured cam from recent board observations."""
 
-    def __init__(self, horizon_s=.706, *, period_s=2.831, max_fit_error_m=.004, max_spread_m=.008):
+    def __init__(self, horizon_s=.466, *, period_s=2.831, max_fit_error_m=.004, max_spread_m=.008):
         import numpy as np
         csv = Path(__file__).resolve().parents[1] / "autohoops-sim/configs/hoop/cycle.csv"
         self.times, self.offsets = np.loadtxt(csv, delimiter=",", skiprows=1).T
@@ -117,75 +117,26 @@ class CamPolicy:
 
 
 class VisionController:
-    """Legacy direct policy adapter. The operator CLI uses GameController."""
+    """Compatibility facade. Manual arm requires the same confirmed ball as the CLI."""
 
-    def __init__(self, link, policy):
+    def __init__(self, link, policy, cfg=None):
         self.link = link
         self.policy = policy
-        self.phase = "idle"
-        self.last_t = None
-        self.target = None
+        self.controller = GameController(link, policy, cfg if cfg is not None else load_config("physical"))
+
+    @property
+    def phase(self):
+        return self.controller.phase
+
+    @property
+    def target(self):
+        return self.controller.target
 
     def arm(self):
-        if self.phase != "idle":
-            return False
-        self.phase = "pending"
-        return True
+        return self.controller.request_launch()
 
     def stop(self):
-        self.phase = "idle"
-        self.target = None
-        self.link.stop()
-        return self.phase
+        return self.controller.cancel()["phase"]
 
     def update(self, state, now_s):
-        """now_s and the camera timestamp must share a monotonic clock."""
-        started = time.monotonic()
-        try:
-            self.link.advance(now_s)
-            if self.phase == "idle":
-                return self.phase
-            t = state["t_s"]
-            age = now_s - t
-            launcher = state.get("launcher") or {}
-            hoop = state.get("hoop") or {}
-            if (state.get("schema") != 2 or not 0 <= age * 1000 <= MAX_AGE_MS
-                    or (self.last_t is not None and t <= self.last_t)
-                    or launcher.get("status") != "tracked" or hoop.get("observed") is not True
-                    or (state.get("rig") or {}).get("status") != "tracked"
-                    or not math.isfinite(launcher["yaw_deg"])):
-                return self.stop()
-            self.last_t = t
-            if self.phase in ("pressing", "returning", "parking"):
-                # The cup normally empties during the downstroke.
-                action = "KEEP"
-            else:
-                if launcher.get("ball_in_cup") is not True or launcher.get("lever") != "rest":
-                    return self.stop()
-                plan = self.policy(state)
-                if plan is None:
-                    return self.stop()
-                yaw, press = plan
-                if not abs(yaw) <= MAX_YAW_DEG or type(press) is not bool:
-                    return self.stop()
-                if self.phase == "pending":
-                    action = "ARM"
-                elif press and abs(yaw - launcher["yaw_deg"]) <= 1 and abs(yaw - self.target) <= .5:
-                    action = "PRESS"
-                else:
-                    action = "TRACK"
-                if action != "PRESS":
-                    self.target = yaw
-            age_ms = math.ceil(1000 * (age + time.monotonic() - started))
-            if age_ms > MAX_AGE_MS:
-                return self.stop()
-            result = self.link.send(action, round(self.target * 100), age_ms)
-            if result == "moving":
-                result = "tracking"
-            if result not in ("idle", "tracking", "pressing", "returning", "parking"):
-                return self.stop()
-            self.phase = result
-            return self.phase
-        except Exception:
-            self.stop()
-            raise
+        return self.controller.update(state, now_s)["phase"]

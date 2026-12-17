@@ -13,13 +13,14 @@
     },
     "lever": {
       "press_deg": 3, "release_deg": 1,
+      "preload_min_deg": 3, "preload_max_deg": 5,
       "min_edge_score": 75, "min_score_span": 20
     },
     "zero_corners_px": null
   },
   "references": {
-    "court": {"id": 9, "center_m": [-0.1461, 0.025, 0.022459], "tilt_deg": 4.2856},
-    "backboard": {"id": 8, "center_m": [-0.2683, 0, 0.200], "tilt_deg": 90},
+    "court": {"id": 6, "size_m": 0.040, "center_m": [-0.1461, 0, 0.022459], "tilt_deg": 4.2856, "rotation_cw_deg": -90},
+    "backboard": {"id": 2, "size_m": 0.040, "center_m": [-0.2683, 0, 0.200], "tilt_deg": 90, "rotation_cw_deg": 0},
     "rim_center_m": [-0.230, 0, 0.170], "max_offset_m": 0.044,
     "max_error_px": 2.0, "rate_window_s": 0.10
   },
