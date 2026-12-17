@@ -9,6 +9,7 @@ case "${1:-}" in
   *) echo 'Usage: ./verify.sh [--full]' >&2; exit 2 ;;
 esac
 export MPLBACKEND=Agg
+if [[ ${1:-} == --full ]]; then export AUTOHOOPS_SWEEP=1; fi
 "$PY" -m unittest discover -s backend/tests -q
 (cd vision_detection && "$PY" -m unittest discover -s tests -q)
 "$PY" -m unittest discover -s poster -q

@@ -100,6 +100,7 @@ class Viewer:
         self.vision_timestamp = None
         self.vision_camera_model = None
         self.shot_status = ""
+        self.robot = None
         self.auto_shooting = False
         self.hold_ball_force = False
         self.arc = None
@@ -283,7 +284,13 @@ class Viewer:
             self.view_cam.local.position = tuple(np.asarray(self.view_cam.local.position) + d * speed)
 
     # ================================================================ webcam
+    def _stop_robot(self):
+        if self.robot:
+            self.robot.close()
+            self.robot = None
+
     def set_vision_tracking(self, enabled):
+        self._stop_robot()
         if enabled:
             vision_root = ROOT.parent / "vision_detection"
             if str(vision_root) not in sys.path:
@@ -297,7 +304,15 @@ class Viewer:
                 if self.sim.shot is not None:
                     config["ball"].update(config["shooting"]["ball"])
                     config["prediction"].update(config["shooting"]["prediction"])
-            if self.sim.shot is not None:
+            if self.auto_shooting and "red" in self.sim.launchers:
+                if str(ROOT.parent) not in sys.path:
+                    sys.path.insert(0, str(ROOT.parent))
+                from backend.config import load_config, vision_config
+                from backend.replay import Mechanism
+                cfg = load_config("sim")
+                config = vision_config(cfg, True)
+                self.robot = Mechanism(self.sim, cfg)
+            elif self.sim.shot is not None:
                 config["prediction"]["horizon_s"] = self.sim.shot.forecast_s or 0
             self.preview_on = True
             self.vision_pipeline = VisionPipeline(config)
@@ -316,6 +331,7 @@ class Viewer:
         self.last_capture_t = -1e9
 
     def set_auto_shooting(self, enabled):
+        self._stop_robot()
         self.auto_shooting = enabled
         self.sim.set_shooting(enabled)
         if enabled:
@@ -325,6 +341,7 @@ class Viewer:
         self.shot_status = "Waiting for the first frame"
 
     def start_practice(self):
+        self._stop_robot()
         self.auto_shooting = False
         self.sim.set_shooting(True)
         self.sim.motion_cfg.update(mode="manual", initial_position_m=0.0)
@@ -364,12 +381,29 @@ class Viewer:
         if self.vision_timestamp is not None and (
             self.vision_camera_model is not self.webcam.model or timestamp <= self.vision_timestamp
         ):
-            self.vision_pipeline.reset()
+            if self.robot:
+                self.set_vision_tracking(True)
+            else:
+                self.vision_pipeline.reset()
         shot = self.sim.shot
-        if shot and shot.phase(timestamp) == "loaded":
+        if not self.robot and shot and shot.phase(timestamp) == "loaded":
             self.vision_pipeline.cfg["prediction"]["horizon_s"] = shot.forecast_s or 0
         self.vision_state, self.vision_masks = self.vision_pipeline.process(img, timestamp)
-        if self.auto_shooting and shot is not None and self.playing and shot.phase(timestamp) == "loaded":
+        if self.robot and self.playing:
+            from backend.stream import Observation
+            from backend.station import CameraPause
+            item = Observation(self.sim.frame, timestamp, timestamp, img, self.vision_state)
+            try:
+                station = self.robot.step(item)
+                self.shot_status = f"{station.phase} / {station.reason}"
+                if station.action == "F":
+                    self.vision_pipeline.on_launch(shot.fired_at)
+            except (CameraPause, RuntimeError) as exc:
+                self._stop_robot()
+                self.auto_shooting = False
+                self.shot_status = str(exc)
+                print("Auto shoot stopped:", exc)
+        elif self.auto_shooting and self.playing and shot and not shot.drive and shot.phase(timestamp) == "loaded":
             ready, self.shot_status = shot.release_window(self.vision_state, self.webcam.model)
             if ready and shot.release(timestamp):
                 self.vision_pipeline.on_launch(shot.fired_at)
@@ -432,7 +466,9 @@ class Viewer:
         self.last_wall = now
         self.fps_hist = (self.fps_hist + [dt])[-60:]
         if self.playing:
-            self.sim.step(dt * self.time_scale)
+            step = dt * self.time_scale
+            # Keep virtual time within the Pico watchdog on slow displays.
+            self.sim.step(min(step, 1 / self.webcam.fps) if self.robot else step)
         if self.arc is not None and self.sim.shot and self.arc_yaw != self.sim.shot.yaw_deg:
             self._update_arc()
         self._move(dt)
@@ -672,10 +708,10 @@ class Viewer:
         imgui.text(f"{shot.speed:.2f} m/s   {timing}   {peak:.0f} mm peak")
         if shot.drive and shot.phase(s.t) == "loaded":
             delay = shot.drive.release_delay_s
-            if delay is None:
+            if delay is None and not self.robot:
                 imgui.text("Cannot release. Check cam pose and travel.")
                 return
-            if shot.forecast_s is not None:
+            if delay is not None and shot.forecast_s is not None:
                 imgui.text(f"Cam {delay*1000:.0f} ms   Command to rim {shot.forecast_s*1000:.0f} ms")
         load = shot.ball_load()
         unit = "N per gram" if load["per_gram"] else "N"
@@ -692,6 +728,9 @@ class Viewer:
                 continue
             st = m.state
             linked = side == "red" and self.sim.shot is not None
+            if linked and self.robot:
+                imgui.text(f"Station control / yaw {st.yaw_deg:.1f} deg / {st.phase}")
+                continue
             if not linked or self.auto_shooting:
                 ch, v = imgui.slider_float(f"yaw (deg)##{side}", m.yaw_target, -m.yaw_limit, m.yaw_limit, "%.1f")
                 if ch:

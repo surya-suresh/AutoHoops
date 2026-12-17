@@ -10,7 +10,7 @@ the spring lever.
 
 Install [MicroPython for Pico 2 W](https://micropython.org/download/RPI_PICO2_W/).
 The station expects an idle MicroPython prompt and loads a temporary RAM program.
-Do not install the separate AH1 firmware for the station.
+Leave the Pico at the MicroPython prompt. No persistent servo firmware is needed.
 
 Use the [rig guide](../vision_detection/RIG.md) to calibrate the lens and launcher.
 The station and standalone yaw tool default to
@@ -145,8 +145,7 @@ tuning prediction. Use `--press-map` to test a separate file. GP0 uses
 Adjust yaw gains with `--kp`, `--ki`, `--kd`. Set `--horizon-s` to measured
 time from the Fire command to the rim, including lever delay (default
 0.466 s). Inspect command, timing and measurement logs in
-`output/vision/station/`. The separate `backend.run` controller
-retains its visual preload and release requirements.
+`output/vision/station/`. Use `backend.run` for virtual outputs only.
 
 ## Camera yaw PID on GP0
 
@@ -520,12 +519,13 @@ target must be at most 75 ms apart. Missing measurements stay blank.
 
 ## Simulation and replay
 
-The following commands use the independent visual preload path. Its
-`GameController` in [game.py](ah1/game.py) requires lever observations.
-Its dry run implements the AH1 protocol in memory. The station uses
-[dual.py](pico/dual.py) and the GP1 pulse map instead. Use `backend.run` for
-replay and comparison. Its optional USB mode requires separate persistent
-firmware and calibration and is incompatible with the station's idle prompt.
+The live station, mechanism viewer in Auto shoot mode, rendered checks and
+replay all run [Station](station.py). [Replay](replay.py) uses source time and
+passes USB packets to [DualOutput](pico/dual.py) with virtual PWM pins.
+Only `backend.station --port ...` connects this combined controller to hardware.
+The former AH1 protocol, policy plugins and `fsm` settings were removed.
+Use [press_map.json](press_map.json) for GP1 timing and the ball, yaw and
+prediction sections of [config.json](config.json) for the remaining gates.
 
 ### Run a shot without hardware
 
@@ -541,20 +541,23 @@ PY=autohoops-sim/.venv/bin/python
 "$PY" -B -m backend.check_sim --moving --phase-s 1.91 --seed 51
 ```
 
-[check_sim.py](check_sim.py) feeds **camera images and timestamps** through
-the same pipeline, policy, PID, state machine and Pico controller as a real
-run. Mock PWM and acknowledged commands drive the simulated mechanism.
-Ground truth checks the outcome independently. A successful shot requires all eight
-game states, one accepted press, one visually confirmed release, one scored
-basket and a completed return with PWM off. Servo tracking must agree
-within 0.2° yaw and 4% of lever travel. The stationary check selects the
-rail policy. The moving check uses the configured policy. The cancellation
-check requires the ball to stay seated through the return with zero presses.
+[check_sim.py](check_sim.py) sends rendered images through vision. It checks
+one fire command, one observed release, a basket, a parked mechanism and an
+empty-cup reset. Cancellation requires the ball to remain seated with zero fires.
+The camera sees the real simulated lever, but the station uses timed GP1
+acknowledgements to authorize firing. Visual lever evidence is scored separately.
+
+The CAD adapter maps the accepted GP0 target to degrees and the preload command
+to 60% of simulated cam travel. CAD contact geometry and speed determine release
+timing. Automatic ball replacement waits at least 1.8 s after flight so the
+station can observe an empty cup after GP1 returns. These simulation assumptions
+still need comparison with real hardware. Simulation uses the cam period in the
+model and a 30 ms derivative filter. Physical defaults use 2.93 s and 60 ms.
 
 To watch a live simulator stream, start `autohoops-sim/launch.sh mechanism --stream`
 and run the first line below in a second terminal. Video, shared memory and
-logs are one-way inputs. The simulated game only responds to the backend in
-`check_sim`. Recorded motion can disagree with a new request.
+logs are one-way inputs. Use `check_sim` or `autohoops-sim/launch.sh mechanism --auto-shoot`
+for closed-loop control. Recorded motion can disagree with a new request.
 
 ```sh
 autohoops-sim/.venv/bin/python -B -m backend.run --source sim:autohoops_cam --show
@@ -565,27 +568,18 @@ autohoops-sim/.venv/bin/python -B -m backend.run --sim-rig --states output/visio
 Replace `RUN_ID` with a logged run. JSONL replay consumes the recorded vision
 observations and recomputes decisions. It ignores recorded operator actions.
 `--arm-once` makes one request at the first eligible observation with mock
-servos. Without it, use **A** in the preview. JSONL has no images to display.
+servos. Without it, use **A** in the preview. **R** requests return and Space or **Q** exits. JSONL has no images to display.
 Use `--raw-video` with an AVI or MKV extension for lossless FFV1 camera frames.
 MP4 is useful for viewing. Lossy compression can change yaw rate enough to
 shift the ready decision by a frame. Use JSONL to replay the original cues.
 
 ## Performance and verification
 
-Capture, ordered vision processing, control, telemetry writes and the optional
-preview run independently. Camera and control mailboxes each keep the latest
-item, so delays cannot build a backlog. The tracker timestamps releases even
-if USB misses that frame. Camera times start at host read completion. Exposure
-and earlier device buffering are outside the reported latency.
-
-Each run saves the effective `config.json`, control observations in
-`frames.jsonl` and `summary.json` in a timestamped directory. Use `--log-dir`
-to change its parent. Frame records contain source time, vision, state
-transitions, operator action, PID terms, latency, USB round trip and drop
-counts. Check `capture_drops` (unprocessed camera frames), `control_drops`
-(processed updates superseded before control) and `log_drops` separately.
-Session latency percentiles cover up to the last 36,000 observations read
-by control. JSONL replay bypasses vision. Its latency is zero.
+Replay and rendered checks save the effective configuration, `frames.jsonl`
+and a summary under `output/vision/runs/`. Use `--log-dir` to change the parent.
+Records include the vision observation, station phase, GP0 and GP1 commands,
+aim and PID terms. The replay clock excludes processing latency. Run the
+benchmark below to measure throughput separately.
 
 ```sh
 "$PY" -B -m unittest discover -s backend/tests -v
@@ -604,7 +598,7 @@ frame interval and some successful three-tag tracking. Inspect
 `all_tags_tracked` separately. Camera hardware, decoding, rendering, USB and
 preview are excluded. Use `check-vision` for accuracy and the live camera
 summary to verify actual throughput. The [feedback tests](tests/test_feedback_validation.py)
-check 2,142 combinations of stationary targets (−10° to +10°), mounting
-bias (−2° to +2°) and servo lag (45–150 ms). They measure the simulated
-mechanism at release and require at most 1° error. USB tests inject
-delayed or missing replies.
+exercise mounting bias and lag with a first-order servo model. Run `./verify.sh --full`
+to sweep 2,142 combinations of target angle (−10° to +10°), mounting bias
+(−2° to +2°) and lag (45–150 ms). The test samples yaw at an assumed spring
+trip at 80% travel and checks the configured fire tolerance (5° by default).

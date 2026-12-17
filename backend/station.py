@@ -35,7 +35,8 @@ def load_stroke(path):
 
 
 class Station:
-    def __init__(self, cfg, mapping, stroke, driven, *, auto=False):
+    def __init__(self, cfg, mapping, stroke, driven, *, auto=False, clock=None):
+        self.clock = clock
         self.cfg = cfg
         self.auto = auto
         self.collection = None
@@ -80,7 +81,7 @@ class Station:
     def reset_session(self, reason):
         mode, shots, collection = self.mode, self.shots, self.collection
         need_empty = self.need_empty
-        self.__init__(self.cfg, self.yaw.mapping, self._idle_stroke, self.yaw.driven, auto=self.auto)
+        self.__init__(self.cfg, self.yaw.mapping, self._idle_stroke, self.yaw.driven, auto=self.auto, clock=self.clock)
         self.mode, self.shots, self.collection = mode, shots, collection
         if collection:
             self.need_empty = need_empty
@@ -257,7 +258,7 @@ class Station:
                  and target is not None and y.low <= target <= y.high)
         action = self._press_action(key, seated, could_load, was_ready, aligned, valid)
         if port is not None:
-            start = monotonic()
+            start = (self.clock or monotonic)()
             self.check_link(start)
             if not 0 <= start - item.read_s < y.max_age:
                 return self.wait_for_camera(port, start, key)
@@ -284,7 +285,7 @@ class Station:
     def _send(self, port, now, pulse, action, aligned, valid, reason):
         if port is not None:
             phase, press = exchange(port, pulse, action, self.stroke)
-            self.usb_ms = (monotonic() - now) * 1000
+            self.usb_ms = ((self.clock or monotonic)() - now) * 1000
             self.confirmed, self.sent_at = pulse, now
         else:
             self.stroke.command(round(now * 1000), action)

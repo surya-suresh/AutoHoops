@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
@@ -263,8 +264,12 @@ def save_all(out_dir: Path, product_cfg: dict, board_outline_uv, display_rect_uv
         "led_red_side.png": lambda: led_display_texture(g.get("display_text_red", "00")),
         "led_blue_side.png": lambda: led_display_texture(g.get("display_text_blue", "00")),
     }
-    for name, fn in jobs.items():
-        p = out_dir / name
-        fn().save(p)
-        paths[name.split(".")[0]] = p
+    # A viewer and a test process may render from the same checkout.
+    # Publish only complete PNGs so readers never see a partially written file.
+    with TemporaryDirectory(dir=out_dir) as staging:
+        for name, fn in jobs.items():
+            tmp = Path(staging) / name
+            fn().save(tmp)
+            tmp.replace(out_dir / name)
+            paths[Path(name).stem] = out_dir / name
     return paths

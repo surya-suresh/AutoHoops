@@ -79,7 +79,6 @@ class HoopFollow:
         self.source = "missing"
         self.current = self.tag = self.gap = None
         self.arrival = self.intercept = None
-        self.plausible = None
         self.leading = False
 
     def _fit_window(self, ts, offsets):
@@ -94,7 +93,6 @@ class HoopFollow:
         near = self.cycle.phases[errors <= self.rms + .0002]
         period = self.cycle.times[-1]
         if np.max(abs((near - best + period / 2) % period - period / 2)) <= .04:
-            self.plausible = self.cycle.phases[errors <= self.rms + .001]
             return best
         return None
 
@@ -227,36 +225,3 @@ class HoopFollow:
         self.arrival = forecast(self.horizon)
         self.intercept = forecast(self.horizon + self.lead)
         return forecast(self.lead) if self.leading else self.current
-
-
-class PredictPolicy(HoopFollow):
-    """Aim at arrival. Only fresh, mutually consistent forecasts can open a shot window."""
-
-    hoop_observed = staticmethod(tag_observed)
-
-    def __init__(self, prediction):
-        super().__init__(prediction)
-        self.max_spread = prediction["max_spread_m"]
-        self.predicted_offset_m = None
-
-    def __call__(self, state):
-        self.predicted_offset_m = None
-        self.update(state, state["t_s"])
-        if self.arrival is None:
-            return None
-        self.predicted_offset_m = -self.forward * math.tan(math.radians(self.arrival))
-        if self.tag is None:
-            return self.arrival, False
-        if self.phase is None:
-            # update() supplies an arrival without a phase only after a stationary dwell.
-            return self.arrival, True
-        future = self.cycle.offset(self.plausible + self.horizon)
-        spread = np.ptp(np.append(future, self.predicted_offset_m))
-        return self.arrival, bool(spread < self.max_spread)
-
-    def coast(self, state):
-        # Only tag 2 may be absent. Never coast through a rejected measurement.
-        if ((state.get("rig") or {}).get("hoop_status") == "missing"
-                and state["launcher"].get("marker_yaw_deg") is not None):
-            return self(state)
-        return None

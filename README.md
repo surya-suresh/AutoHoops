@@ -24,10 +24,10 @@ PY=autohoops-sim/.venv/bin/python
 | Add simulator tests, a moving shot and cancellation | `./verify.sh --full` |
 | Live camera preview with simulated outputs | `"$PY" -m backend.station --auto --source 0` |
 
-The rendered check uses the visual preload controller and mock hardware. The
-station demo uses the deployed timed GP1 sequence with synthetic observations.
-Use both checks to cover the two control paths. Metal and shared memory are
-required for the full simulator suite.
+Use `autohoops-sim/launch.sh mechanism --auto-shoot` to watch the robot
+controller drive the simulated mechanism. The interactive mechanism, rendered
+check and replay all use the same `Station` and Pico command parser as the robot.
+The full simulator suite requires Metal and shared memory.
 
 ## Physical rig
 
@@ -73,7 +73,7 @@ UC Berkeley — EECS 149/249A, Fall 2026
 | [backend/aim/](backend/aim/) | Hoop prediction, yaw filtering, PID and pulse mapping shared by the station and GP0 tool |
 | [backend/calibration/](backend/calibration/) | Manual jog window, commands and measurement logging for either servo |
 | [backend/usb.py](backend/usb.py) and [backend/pico/](backend/pico/) | USB session and temporary MicroPython programs loaded by the station and calibration tools |
-| [backend/ah1/](backend/ah1/) | Separate AH1 game controller, transport and persistent firmware for the `backend.run` path and simulation checks |
+| [backend/replay.py](backend/replay.py) | Virtual Pico, replay clock and CAD mechanism adapter |
 | [vision_detection/](vision_detection/) | Camera calibration, tag and ball tracking, printable targets |
 | [autohoops-sim/](autohoops-sim/) | Rendered mechanism and physics model |
 | [poster/](poster/) | Flight scoring, conformal evaluation and Matplotlib figures |

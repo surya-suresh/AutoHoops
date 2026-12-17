@@ -291,7 +291,7 @@ def test_rig_camera_sees_cup_and_waits_for_the_cam():
         viewer.show_gt3d = False
         shot = sim.shot
         assert viewer.arc.local.position == pytest.approx(shot.world_offset)
-        assert viewer.vision_pipeline.cfg["prediction"]["horizon_s"] == pytest.approx(shot.forecast_s)
+        assert viewer.vision_pipeline.cfg["prediction"]["horizon_s"] == viewer.robot.station.yaw.follow.horizon
         sim.renderer.set_ball_position(None)
         for _ in range(4):
             viewer._capture()
@@ -301,15 +301,16 @@ def test_rig_camera_sees_cup_and_waits_for_the_cam():
         assert viewer.vision_state["launcher"]["ball_in_cup"] is False
         assert viewer.vision_state["ball"] is None
         sim.apply()
-        for _ in range(8):
+        for _ in range(75):
             viewer._capture()
             if shot.attempts:
                 break
             sim.step(1 / 30)
-        assert shot.attempts == 1
+        assert shot.attempts == viewer.robot.station.shots == 1
+        assert {"rest", "preloading", "settling", "loaded", "firing"} <= viewer.robot.phases
         assert viewer.vision_state["launcher"]["ball_in_cup"] is True
-        assert viewer.vision_state["launcher"]["lever"] == "rest"
-        sim.step(.32)
+        assert viewer.vision_state["launcher"]["preload_observed"]
+        sim.step((shot.fired_at - sim.t) / 2)
         assert shot.phase(sim.t) == "pressing" and shot.drive.state.shots == 0
         rendered = sim.renderer.nodes["ball_00"].world.matrix[:3, 3]
         assert rendered == pytest.approx(shot.position(sim.t) + shot.world_offset, abs=1e-6)

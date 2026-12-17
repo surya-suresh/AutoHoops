@@ -226,7 +226,7 @@ rotation. The ball outline refines the click within five pixels.
 nominal ball depth. `launcher.cup.orange` affects only the cup test.
 
 This reference assumes the CAD pivot and ball depth. One angle cannot
-verify either. The visual preload controller (`backend.run`) rejects `--port` with `calibration_mode: single_view`.
+verify either. The replay tool (`backend.run`) only drives virtual outputs.
 The timed station (`backend.station`) checks its own aligned references. Check separate images for a seated ball and resting lever, then verify
 empty, press and release states and the pivot at multiple measured yaw
 angles before using a hardware profile. A displaced tag needs a fresh check.

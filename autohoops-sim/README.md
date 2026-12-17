@@ -313,8 +313,10 @@ the base, launcher and rim transforms.
 The viewer shows measured tag coordinates in camera space, signed yaw,
 occupancy, lever phase and rim motion. A cyan cross marks the cup.
 Press **L** for one cycle or use `./launch.sh mechanism --auto-shoot` to
-wait for a tracked tag, loaded cup at rest and appropriate hoop forecast.
-The forecast includes the cam delay. A moving hoop can reverse during the
+run the robot station with a virtual Pico. It holds yaw while waiting for
+the ball, preloads GP1, follows the predicted aim with GP0, and fires after
+alignment. The station uses the configured command-to-rim horizon.
+The standalone viewer without a servo mechanism retains its simple timing demo. A moving hoop can reverse during the
 forecast, so a release can still miss.
 
 Run `./launch.sh check-vision --video /tmp/rig.mp4 --log /tmp/rig.json --states /tmp/rig.jsonl`

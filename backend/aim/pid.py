@@ -1,7 +1,7 @@
-"""Yaw feedback shared by the station and AH1 controller."""
+"""Yaw feedback shared by the station and standalone GP0 tool."""
 import math
 
-from ..ah1.pico.controller import MAX_YAW_DEG
+MAX_YAW_DEG = 30
 
 
 def _finite(x):
