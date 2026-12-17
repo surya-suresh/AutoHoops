@@ -11,6 +11,13 @@ from backend import live
 
 
 class LiveTests(unittest.TestCase):
+    def test_legacy_rim_defaults_preserve_camera_fingerprint(self):
+        old = {"hoop": {"rim": True, "enabled": True}}
+        saved = {"hoop": {"rim": True}}
+        self.assertEqual(live.profile_id(0, saved), live.profile_id(0, old))
+        self.assertNotIn("enabled", saved["hoop"])
+        self.assertNotEqual(live.profile_id(1, saved), live.profile_id(0, old))
+
     def test_horizon_override_preserves_original_camera_checks(self):
         with TemporaryDirectory() as d, patch.object(live, "OUTPUT", Path(d)):
             profile = {"camera": {"width": 1280}, "prediction": {"horizon_s": .466}}

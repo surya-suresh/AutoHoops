@@ -1,27 +1,68 @@
 {
-  "camera": {"width": 1280, "height": 720, "fps": 30},
-  "hoop": {"hsv_low": [170, 110, 60], "hsv_high": [10, 255, 255], "min_area": 35, "max_area": 15000, "min_circularity": 0.10, "roi": [525, 321, 230, 26], "offset_px": [-0.25, -3.52], "gate_px": 100, "max_gap_s": 0.25, "alpha": 0.85, "beta": 0.15},
-  "ball": {"hsv_low": [9, 140, 100], "hsv_high": [15, 255, 255], "min_area": 280, "max_area": 1800, "min_circularity": 0.63, "roi": [470, 220, 320, 435], "offset_px": [0, 0], "gate_px": 75, "max_gap_s": 0.15, "alpha": 0.85, "beta": 0.20},
-  "prediction": {"period_min_s": 0.7, "period_max_s": 6.0, "history_s": 15.0, "fit_interval_s": 0.2, "max_rmse_px": 8.0, "max_horizon_s": 1.0, "horizon_s": 0.35},
-  "shooting": {
-    "ball": {"roi": [604, 90, 72, 565], "min_circularity": 0.48, "max_area": 4000, "gate_px": 250},
-    "prediction": {"velocity_fit_s": 0.24}
+  "references": {
+    "max_joint_error_px": 2.0
   },
-  "rig": {
-    "references": {"max_joint_error_px": 2.0},
-    "camera": {
-      "matrix": [[906.78793348, 0, 639.5], [0, 906.78793348, 359.5], [0, 0, 1]],
-      "distortion": [0.04, -0.09, 0, 0, 0]
-    },
-    "launcher": {
-      "zero_corners_px": [[792.985, 471.403], [844.873, 437.408], [882.074, 500.479], [830.954, 536.866]]
-    },
-    "hoop": {"roi": [330, 75, 300, 220], "offset_px": [-1.0, 0.8], "min_white_value": 150, "min_white_tracked": 0.22,
-             "alpha": 0.99, "beta": 1.15},
-    "ball": {"track_from_cup": true, "max_flight_s": 0.6, "roi": [240, 0, 565, 608], "min_area": 300,
-             "max_area": 3100, "min_circularity": 0.30, "gate_px": 220,
-             "alpha": 1.0, "beta": 0.8, "max_gap_s": 0.075}
+  "camera": {
+    "matrix": [
+      [
+        906.78793348,
+        0,
+        639.5
+      ],
+      [
+        0,
+        906.78793348,
+        359.5
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ],
+    "distortion": [
+      0.04,
+      -0.09,
+      0,
+      0,
+      0
+    ]
   },
-  "shot": {"max_duration_s": 2.0, "max_pair_gap_s": 0.12, "min_relative_down_speed_px_s": 30.0},
-  "serial": {"baud": 115200, "rate_hz": 10}
+  "launcher": {
+    "zero_corners_px": [
+      [
+        792.985,
+        471.403
+      ],
+      [
+        844.873,
+        437.408
+      ],
+      [
+        882.074,
+        500.479
+      ],
+      [
+        830.954,
+        536.866
+      ]
+    ]
+  },
+  "ball": {
+    "track_from_cup": true,
+    "max_flight_s": 0.6,
+    "roi": [
+      240,
+      0,
+      565,
+      608
+    ],
+    "min_area": 300,
+    "max_area": 3100,
+    "min_circularity": 0.3,
+    "gate_px": 220,
+    "alpha": 1.0,
+    "beta": 0.8,
+    "max_gap_s": 0.075
+  }
 }

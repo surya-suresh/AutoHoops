@@ -6,7 +6,7 @@
 #   ./launch.sh webcam          OpenCV window fed by the simulated webcam (examples/opencv_loop.py)
 #   ./launch.sh server          headless shared-memory webcam server (read with examples/live_client.py)
 #   ./launch.sh dataset [args]  scripts/generate_dataset.py
-#   ./launch.sh evaluate [args] examples/evaluate_detector.py
+#   ./launch.sh evaluate [args] alias for check-vision
 #   ./launch.sh bench           benchmarks -> outputs/benchmarks
 #   ./launch.sh validate        check rendered masks against projected ground truth
 #   ./launch.sh assets          export the model as GLB files to assets/models
@@ -21,13 +21,13 @@ PY=.venv/bin/python
 cmd="${1:-viewer}"; shift || true
 case "$cmd" in
   viewer)   exec "$PY" -m app.viewer "$@" ;;
-  check-vision) exec "$PY" -m scripts.check_rig_vision "$@" ;;
+  check-vision|evaluate) exec "$PY" -m scripts.check_rig_vision "$@" ;;
   check-shot) exec "$PY" -m scripts.check_launch "$@" ;;
   mechanism) exec "$PY" -m app.viewer --mechanism "$@" ;;
   webcam)   exec "$PY" examples/opencv_loop.py "$@" ;;
   server)   exec "$PY" scripts/webcam_server.py "$@" ;;
   dataset)  exec "$PY" scripts/generate_dataset.py "$@" ;;
-  evaluate) exec "$PY" examples/evaluate_detector.py "$@" ;;
+
   bench)    exec "$PY" scripts/benchmark.py "$@" ;;
   validate) exec "$PY" scripts/validate_projection.py "$@" ;;
   test)     exec "$PY" -m pytest -q tests "$@" ;;

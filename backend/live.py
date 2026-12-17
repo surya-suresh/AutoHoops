@@ -15,6 +15,9 @@ def profile_id(source, profile):
     # Changing lookahead has no effect on the camera or the mechanical zero.
     if "horizon_s" in profile.get("prediction", {}):
         profile = dict(profile, prediction=dict(profile["prediction"], horizon_s=.466))
+    # Older camera files inherited this default when the center was recorded.
+    if "rim" in profile.get("hoop", {}):
+        profile = dict(profile, hoop={"enabled": True, **profile["hoop"]})
     return hashlib.sha256(json.dumps([source, profile], sort_keys=True).encode()).hexdigest()
 
 

@@ -52,56 +52,13 @@ def test_stopped_motor_miss_pause_reload_and_rewind(game):
     assert (shot.phase(game.t), shot.attempts, shot.makes) == ("loaded", 0, 0)
 
 
-def test_viewer_releases_from_rendered_observations():
+def test_viewer_rejects_auto_shoot_without_tagged_mechanism():
     from app.viewer import Viewer
-
     viewer = Viewer(size=(800, 600), offscreen=True)
-    viewer.set_auto_shooting(True)
-    viewer.show_gt3d = False
-    sim = viewer.sim
-    shot = sim.shot
     try:
-        viewer.playing = False
-        sim.set_manual_position(0.0)
-        for _ in range(4):
-            viewer._capture()
-            sim.single_step(0.05)
-        assert shot.attempts == 0
-        viewer.playing = True
-        # With the neutral hoop and a missing ball, hold even after warm-up.
-        sim.renderer.set_ball_position(None)
-        viewer._capture()
-        assert shot.attempts == 0
-        for _ in range(15):
-            sim.step(0.05)
-            viewer._capture()
-        assert not viewer.webcam.gt_enabled
-        assert (shot.attempts, shot.makes) == (1, 1)
-
-        sim.reset()  # Restore the moving hoop and rewind vision on the next frame.
-        for _ in range(9):
-            viewer._capture()
-            sim.step(0.10)
-        # The measured long sweep still leaves clearance at the 10 Hz release.
-        assert (shot.attempts, shot.makes, shot.contact) == (1, 1, None)
-        sim.reset()
-        for _ in range(24):
-            viewer._capture()
-            sim.step(1 / 30)
-        assert (shot.attempts, shot.makes) == (1, 1)
-
-        # Keep the original 10 Hz rim-contact case as a custom faster stroke.
-        sim.set_motion_config(dict(sim.motion_cfg, center_m=0, travel_m=.060, home_side="left",
-                                   strokes=[dict(amplitude=1., out=.80, hold=.06, back=.16, dwell=.18)]))
-        sim.reset()
-        for _ in range(9):
-            viewer._capture()
-            sim.step(.10)
-        assert (shot.attempts, shot.makes, shot.contact) == (1, 0, "rim")
-        viewer.set_vision_tracking(False)
-        assert sim.shot is None
-        assert np.allclose(sim.renderer.nodes["ball_00"].local.position,
-                           sim.product.part("ball_00").matrix[:3, 3])
+        with pytest.raises(ValueError, match="ArUco"):
+            viewer.set_auto_shooting(True)
+        assert viewer.sim.shot is None
     finally:
         viewer.canvas.close()
 

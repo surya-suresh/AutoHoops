@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import json
 import sys
 import time
 from pathlib import Path
@@ -29,7 +28,6 @@ from imgui_bundle import imgui
 from simulation.sim import Simulation
 from simulation.motion import hoop_replay
 from simulation.camera import SimulatedCamera, Recorder
-from simulation.camera_model import CameraModel
 from simulation.ground_truth import draw_overlay, to_jsonable
 from simulation.config import load_yaml, save_yaml, ROOT as SIM_ROOT
 from simulation.renderer import camera_world_matrix
@@ -290,6 +288,8 @@ class Viewer:
             self.robot = None
 
     def set_vision_tracking(self, enabled):
+        if enabled and "red" not in self.sim.launchers:
+            raise ValueError("ArUco tracking requires the mechanism")
         self._stop_robot()
         if enabled:
             vision_root = ROOT.parent / "vision_detection"
@@ -297,14 +297,8 @@ class Viewer:
                 sys.path.insert(0, str(vision_root))
             from vision import VisionPipeline, draw, launcher_label, rig_config
 
-            if "red" in self.sim.launchers:
-                config = rig_config(simulated=True)
-            else:
-                config = json.loads((vision_root / "config_sim.json").read_text())
-                if self.sim.shot is not None:
-                    config["ball"].update(config["shooting"]["ball"])
-                    config["prediction"].update(config["shooting"]["prediction"])
-            if self.auto_shooting and "red" in self.sim.launchers:
+            config = rig_config(simulated=True)
+            if self.auto_shooting:
                 if str(ROOT.parent) not in sys.path:
                     sys.path.insert(0, str(ROOT.parent))
                 from backend.config import load_config, vision_config
@@ -331,6 +325,8 @@ class Viewer:
         self.last_capture_t = -1e9
 
     def set_auto_shooting(self, enabled):
+        if enabled and "red" not in self.sim.launchers:
+            raise ValueError("ArUco tracking requires the mechanism")
         self._stop_robot()
         self.auto_shooting = enabled
         self.sim.set_shooting(enabled)
@@ -403,10 +399,6 @@ class Viewer:
                 self.auto_shooting = False
                 self.shot_status = str(exc)
                 print("Auto shoot stopped:", exc)
-        elif self.auto_shooting and self.playing and shot and not shot.drive and shot.phase(timestamp) == "loaded":
-            ready, self.shot_status = shot.release_window(self.vision_state, self.webcam.model)
-            if ready and shot.release(timestamp):
-                self.vision_pipeline.on_launch(shot.fired_at)
         if self.show_vision_masks:
             self._upload_vision_masks()
         self.vision_timestamp = timestamp
@@ -543,9 +535,10 @@ class Viewer:
             _, self.preview_masks = imgui.checkbox("GT masks", self.preview_masks)
             imgui.same_line()
             _, self.show_gt3d = imgui.checkbox("3D GT markers", self.show_gt3d)
-            changed, enabled = imgui.checkbox("Vision tracking", self.vision_pipeline is not None)
-            if changed:
-                self.set_vision_tracking(enabled)
+            if "red" in self.sim.launchers:
+                changed, enabled = imgui.checkbox("Vision tracking", self.vision_pipeline is not None)
+                if changed:
+                    self.set_vision_tracking(enabled)
             if self.vision_pipeline is not None:
                 imgui.same_line()
                 changed, self.show_vision_masks = imgui.checkbox("Vision masks", self.show_vision_masks)
@@ -587,7 +580,7 @@ class Viewer:
         imgui.begin("Vision masks")
         avail = imgui.get_content_region_avail().x
         left = imgui.get_cursor_pos_x()
-        imgui.text("Hoop mask")
+        imgui.text("ArUco tags")
         imgui.same_line(left + avail / 2)
         imgui.text("Ball mask")
         imgui.image(self.vision_mask_ref, imgui.ImVec2(avail, avail * aspect))
@@ -611,9 +604,10 @@ class Viewer:
         if imgui.button("Motor on" if not s.motor_on else "Motor off"):
             s.motor_on = not s.motor_on
         _, self.time_scale = imgui.slider_float("time scale", self.time_scale, 0.0, 3.0, "%.2fx")
-        changed, enabled = imgui.checkbox("Auto shoot (red lane)", self.auto_shooting)
-        if changed:
-            self.set_auto_shooting(enabled)
+        if "red" in self.sim.launchers:
+            changed, enabled = imgui.checkbox("Auto shoot (red lane)", self.auto_shooting)
+            if changed:
+                self.set_auto_shooting(enabled)
         if not self.auto_shooting:
             imgui.same_line()
             changed, enabled = imgui.checkbox("Manual shots", s.shot is not None)
@@ -1059,7 +1053,7 @@ def main(argv=None):
     if a.practice and a.hoop_replay:
         ap.error("--practice centers the hoop and cannot be used with --hoop-replay")
     w, h = map(int, a.size.lower().split("x"))
-    v = Viewer((w, h), offscreen=a.screenshot is not None, quality=a.quality, camera_config=a.camera, stream=a.stream, mechanism=a.mechanism)
+    v = Viewer((w, h), offscreen=a.screenshot is not None, quality=a.quality, camera_config=a.camera, stream=a.stream, mechanism=a.mechanism or a.auto_shoot or a.vision or a.masks)
     if a.hoop_replay:
         v.sim.set_motion_config({**v.sim.motion_cfg, **hoop_replay(a.hoop_replay)}, keep_time=False)
     if a.practice:

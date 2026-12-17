@@ -28,11 +28,6 @@ def _measured_cam():
     return PchipInterpolator(np.r_[t[-2] - t[-1], t], np.r_[frac[-2], frac])
 
 
-def _smoothstep(x):
-    x = np.clip(x, 0.0, 1.0)
-    return x * x * (3 - 2 * x)
-
-
 def _ramp(x, edge):
     """Monotone 0->1 profile over x in [0,1] with limited-jerk smoothed ends.
 

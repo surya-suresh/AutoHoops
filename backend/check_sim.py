@@ -9,7 +9,7 @@ from .stream import Observation
 
 
 def check(moving=False, offset_mm=15, *, profile=None, phase_s=0., video=None, raw_video=None,
-          log_dir=None, seed=23, cancel_at=None, no_red_rim=False):
+          log_dir=None, seed=23, cancel_at=None):
     sys.path.insert(0, str(ROOT / "autohoops-sim"))
     from simulation.camera import SimulatedCamera
     from simulation.sim import Simulation
@@ -19,8 +19,6 @@ def check(moving=False, offset_mm=15, *, profile=None, phase_s=0., video=None, r
     cfg = load_config("sim", profile)
     vision = vision_module()
     v = vision_config(cfg, True)
-    if no_red_rim:
-        v["hoop"]["enabled"] = False
     pipeline = vision.VisionPipeline(v)
     sim = Simulation(overrides={"product": {"mechanism": {"enabled": True}},
                                 "motion": {"time_offset_s": phase_s}})
@@ -107,7 +105,7 @@ def check(moving=False, offset_mm=15, *, profile=None, phase_s=0., video=None, r
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--moving", action="store_true", help="Use the measured moving hoop")
-    parser.add_argument("--no-red-rim", action="store_true", help="Test aiming with ArUco alone")
+    parser.add_argument("--no-red-rim", action="store_true", help="Compatibility flag. Rig tracking always uses ArUco.")
     parser.add_argument("--cancel-at", choices=("aiming",),
                         help="Cancel at aiming and verify the ball stays seated through recovery")
     parser.add_argument("--offset-mm", type=float, default=15, help="Stationary rim location")
@@ -118,4 +116,6 @@ if __name__ == "__main__":
     parser.add_argument("--raw-video", type=Path,
                         help="Save camera frames for vision replay (.avi or .mkv for lossless FFV1)")
     parser.add_argument("--log-dir", type=Path)
-    check(**vars(parser.parse_args()))
+    options = vars(parser.parse_args())
+    options.pop("no_red_rim")
+    check(**options)

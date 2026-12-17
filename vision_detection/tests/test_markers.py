@@ -104,7 +104,6 @@ class ReferenceTests(unittest.TestCase):
             RigLayout(self.cfg)
 
     def test_rail_survives_bad_launcher_without_red_or_old_zero(self):
-        self.cfg['hoop']['enabled'] = False
         self.cfg['launcher']['zero_corners_px'] = rig_config(simulated=True)['launcher']['zero_corners_px']
         pipeline = VisionPipeline(self.cfg)
         image = np.zeros((720, 1280, 3), np.uint8)
@@ -113,10 +112,13 @@ class ReferenceTests(unittest.TestCase):
                 tags = self.project(offset=.01 * i / 30)
                 tags[7][0] += 45
                 detect.return_value = tags
-                state, _ = pipeline.process(image, i / 30)
+                state, (tag_mask, ball_mask) = pipeline.process(image, i / 30)
+                self.assertFalse(ball_mask.any())
+                for corners in tags.values():
+                    x, y = np.rint(corners.mean(axis=0)).astype(int)
+                    self.assertEqual(tag_mask[y, x], 255)
                 rig = state['rig']
-                self.assertIsNone(state['hoop'])
-                self.assertIsNone(rig['rim_check_px'])
+                np.testing.assert_allclose([state['hoop']['x_px'], state['hoop']['y_px']], rig['rim_px'])
                 self.assertEqual(rig['hoop_status'], 'tracked')
                 self.assertEqual(state['launcher']['status'], 'rejected')
                 self.assertIsNone(state['launcher']['yaw_deg'])

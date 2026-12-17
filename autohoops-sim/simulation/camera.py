@@ -12,15 +12,13 @@ Modes:
 """
 from __future__ import annotations
 
-import copy
 import json
 import time
-from pathlib import Path
 
 import numpy as np
 import cv2
 
-from .config import load_yaml, deep_update, resolve, save_yaml
+from .config import load_yaml, deep_update, resolve
 from .camera_model import CameraModel
 from .sensor import WebcamSensor
 from .ground_truth import GroundTruth, to_jsonable, draw_overlay
@@ -125,15 +123,6 @@ class SimulatedCamera:
         else:
             self.configure({"pose": {"mode": "ypr", "position": list(map(float, position)), "yaw_deg": float(yaw_deg),
                                      "pitch_deg": float(pitch_deg), "roll_deg": float(roll_deg)}})
-
-    def set_model(self, model: CameraModel):
-        """Use an explicit CameraModel (e.g. one edited in the GUI)."""
-        self.model = model
-        self.sensor.configure(None, model.width, model.height, (model.cx, model.cy))
-        self._plan_key = None
-
-    def save_config(self, path):
-        save_yaml(self.cfg, path)
 
     def describe(self):
         d = self.model.describe()
@@ -316,10 +305,6 @@ class SimulatedCamera:
         if not self.grab():
             return False, None
         return self.retrieve()
-
-    def read_with_ground_truth(self):
-        ok, img = self.read()
-        return ok, img, self.last_ground_truth
 
     def frames(self, n: int | None = None):
         """Generator of (frame, ground_truth) for live streaming loops."""

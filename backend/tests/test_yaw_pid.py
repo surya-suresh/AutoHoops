@@ -109,7 +109,7 @@ class CameraPidTests(unittest.TestCase):
         self.assertEqual(f.source, "tag")
         self.assertEqual(f.gap, 0.)
 
-    def test_measured_rim_corrects_timing_and_expires_without_tag(self):
+    def test_legacy_rim_ignored_and_expires_without_tag(self):
         self.acquire()
         f = self.loop.follow
         for i in range(35, 42):
@@ -119,8 +119,8 @@ class CameraPidTests(unittest.TestCase):
             frame.state["hoop"]["measurement"] = dict(x_px=750.+1600*float(offset),
                                                         y_px=150.-200*float(offset))
             self.assertIsNotNone(self.loop.update(frame, t+.01))
-            self.assertEqual(f.source, "rim")
-            self.assertAlmostEqual(f.current, math.degrees(math.atan2(-offset, .23)))
+            self.assertEqual(f.source, "cycle")
+            self.assertAlmostEqual(f.current, math.degrees(math.atan2(-f.cycle.offset(t), .23)), delta=.4)
         held = self.loop.pulse
         self.assertEqual(self.loop.update(self.cycle_frame(1.4, tag=False), 1.41), held)
         self.assertEqual(f.source, "missing")

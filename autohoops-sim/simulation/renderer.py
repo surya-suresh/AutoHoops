@@ -5,7 +5,6 @@ webcam image, the label passes (IDs and depth) and the viewer.
 """
 from __future__ import annotations
 
-from pathlib import Path
 import numpy as np
 import pygfx as gfx
 from PIL import Image
@@ -362,13 +361,6 @@ class SimRenderer:
             img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
         return img
 
-    def render_srgb8(self, cam: CameraModel, W, H, K, ssaa=1):
-        canvas, r, kc = self._target(W, H, ssaa, "uint8")
-        self._configure_cam(kc, cam, W, H, K)
-        canvas.request_draw(lambda: r.render(self.scene, kc))
-        img = np.asarray(canvas.draw())[..., :3]
-        return img.copy()
-
     # --------------------------------------------------------- ground truth
     def _id_color(self, obj_name):
         p = self.parts.get(obj_name)
@@ -495,23 +487,3 @@ class SimRenderer:
         val = snap[..., 0].astype(np.float64)
         val = np.where(val <= 0.0031308, 12.92 * val, 1.055 * np.power(np.clip(val, 0, None), 1 / 2.4) - 0.055)
         return np.clip(np.rint(val * 255), 0, 255).astype(np.uint8)
-
-    def render_depth(self, cam: CameraModel, W, H, K):
-        """Metric depth along the optical axis (Z_c, metres); +inf for background."""
-        key = ("depth", W, H)
-        if key not in self._targets:
-            from rendercanvas.offscreen import RenderCanvas
-            from pygfx.renderers.wgpu.engine.effectpasses import DepthPass
-
-            canvas = RenderCanvas(size=(W, H), pixel_ratio=1)
-            r = gfx.renderers.WgpuRenderer(canvas, pixel_ratio=1, color_precision="float32", ppaa="none")
-            r.effect_passes = [DepthPass()]
-            self._targets[key] = (canvas, r, KCamera())
-        canvas, r, kc = self._targets[key]
-        self._configure_cam(kc, cam, W, H, K)
-        r.render(self.scene, kc)
-        d = r.snapshot()[..., 0].astype(np.float64)
-        n, f = cam.near, cam.far
-        z = n * f / (f - d * (f - n))
-        z[d >= 0.999999] = np.inf
-        return z.astype(np.float32)

@@ -242,14 +242,6 @@ def ball_texture(px=512, base="#EE7D1F", line="#141414", line_w=0.028):
     return Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
 
 
-def plastic_bump_texture(px=512, seed=0, scale=1.0):
-    """Fine matte micro-texture used as a roughness/normal modulation for PP."""
-    rng = np.random.default_rng(seed)
-    n = rng.normal(0, 1, (px, px)).astype(np.float32)
-    img = Image.fromarray(((n * 18 + 128).clip(0, 255)).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.0 * scale))
-    return img
-
-
 def save_all(out_dir: Path, product_cfg: dict, board_outline_uv, display_rect_uv):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

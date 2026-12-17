@@ -213,6 +213,8 @@ In **P**, the controller compares camera yaw to the 466 ms prediction and
 uses a 676 ms preview to start moving. **H** compares camera yaw to the
 current rim and uses a 210 ms preview. Neither mode authorizes a shot.
 `hoop_gap_s` defaults to 0.250 s since the last direct tag reading.
+During short gaps the controller can follow a fitted cycle. Only fresh tag
+measurements can authorize firing.
 Set `yaw_lead_s` or `hoop_gap_s` to zero to disable that feature.
 
 Both tracking modes continuously update the GP0 position inside the aiming
@@ -243,7 +245,7 @@ with `hoop_deg` one horizon later. `command_rate_deg_s` is the planned
 tracking speed. A USB acknowledgement confirms acceptance of the pulse,
 which can take one ramp interval to reach the PWM output.
 `yaw_estimate_deg` and `yaw_source` show the filter state. `rim_x_px` and
-`rim_y_px` hold the raw color detection when available.
+`rim_y_px` hold the tag-projected rim center when both court and backboard are tracked.
 
 ## Keyboard calibration
 

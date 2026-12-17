@@ -51,8 +51,7 @@ def detect(hsv, cfg, expected=None, *, background=None):
         # Separate a ball in flight from the stationary orange rails and spares.
         mask = cv2.subtract(mask, background)
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    method = cv2.CHAIN_APPROX_NONE if cfg.get('rim') else cv2.CHAIN_APPROX_SIMPLE
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, method)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     candidates = []
     ox,oy = cfg.get('offset_px',[0,0])
     for c in contours:
@@ -63,36 +62,10 @@ def detect(hsv, cfg, expected=None, *, background=None):
         if perimeter <= 0: continue
         circ = min(1., 4*np.pi*area/perimeter**2)
         if circ < cfg['min_circularity']: continue
-        if cfg.get('rim'):
-            # The red net connects to the lip. Its centroid is below the opening.
-            left, top, width, height = cv2.boundingRect(c)
-            if not 0.55 < height / width < 1.45 or top < width * 0.4:
-                continue
-            # Require a white backboard above the basket. Reject the red lever,
-            # red handles and thin red artwork before initializing the track.
-            board = hsv[max(0, top - round(0.7 * width)):top, left:left + width]
-            white = (board[:, :, 1] < 80) & (board[:, :, 2] > cfg.get('min_white_value', 150))
-            # A flying ball can briefly cover part of the backboard. Only
-            # relax this check when the existing track also gates the location.
-            min_white = cfg['min_white']
-            if expected is not None:
-                min_white = cfg.get('min_white_tracked', min_white)
-            if white.mean() < min_white:
-                continue
-            x = left + (width - 1) / 2 + ox
-            # The widest points are on the rim even in a near side view.
-            # Average the two sides independently to accommodate camera roll.
-            xs, ys = c[:, 0].T
-            strip = 0.04 * width
-            left_y = np.median(ys[xs < left + strip])
-            right_y = np.median(ys[xs > left + width - 1 - strip])
-            y = (left_y + right_y) / 2 - cfg['rim_band_offset_fraction'] * width + oy
-            radius = width / 2
-        else:
-            m = cv2.moments(c)
-            if not m['m00']: continue
-            x,y = m['m10']/m['m00']+ox, m['m01']/m['m00']+oy
-            _, radius = cv2.minEnclosingCircle(c)
+        m = cv2.moments(c)
+        if not m['m00']: continue
+        x,y = m['m10']/m['m00']+ox, m['m01']/m['m00']+oy
+        _, radius = cv2.minEnclosingCircle(c)
         d = Detection(float(x),float(y),float(radius),float(area),float(circ))
         if expected is not None:
             dist = float(np.linalg.norm(np.array([x,y])-expected))

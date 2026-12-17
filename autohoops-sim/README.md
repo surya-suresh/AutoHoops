@@ -26,7 +26,7 @@ the GPU, and runs the simulator, vision and backend tests. Use this environment 
 ./launch.sh                 # interactive 3D viewer
 ./launch.sh viewer --practice  # inspect a centered shot, L to launch
 ./launch.sh check-shot         # report geometry, timing and estimated force
-./launch.sh viewer --vision # track the red rim and orange ball in the webcam preview
+./launch.sh viewer --vision # enable the tagged mechanism and ball tracking
 ./launch.sh viewer --masks  # start tracking and open the two detector masks
 ./launch.sh viewer --auto-shoot --masks  # time red-lane shots from the webcam
 ./launch.sh viewer --stream # stream webcam frames to a separate vision process
@@ -39,15 +39,16 @@ the GPU, and runs the simulator, vision and backend tests. Use this environment 
 ./launch.sh webcam          # OpenCV window showing the simulated webcam
 ./launch.sh server          # headless webcam streamed over shared memory
 ./launch.sh dataset         # generate a labelled dataset
-./launch.sh evaluate        # score the example detector against ground truth
+./launch.sh evaluate        # alias for check-vision
 ./launch.sh bench           # frame-rate benchmarks
 ./launch.sh validate        # check rendered masks against projected labels
 ./launch.sh test            # run the test suite
 ./launch.sh assets          # export the model as GLB files
 ```
 
-In **Webcam preview**, use **Vision tracking** to show both tracks and
-**Vision masks** to inspect the detector's binary masks. With **GT overlay (G)**
+The vision flags enable the tagged mechanism automatically. In **Webcam preview**,
+use **Vision tracking** to see the tracks and **Vision masks** to inspect
+decoded marker polygons and the ball mask. With **GT overlay (G)**
 enabled, **GT masks** colors the simulator's labeled hoop regions. See the vision
 guide for [live tracking](../vision_detection/README.md#live-simulator-tracking)
 and [replaying a webcam recording](../vision_detection/README.md#replay-a-simulator-recording).
@@ -87,21 +88,15 @@ for the dimensions, a video comparison and the limits of the force estimate.
 ### Automatic shooting
 
 Run `./launch.sh viewer --auto-shoot` or enable **Auto shoot (red lane)**.
-Keep **live preview** enabled at the calibrated 1280×720 resolution. The
-controller looks for a ball in the cup and a current red-rim observation
-with a velocity estimate. It forecasts the hoop at the descending crossing
-time computed from the actual shot, about 362 ms for the reference. The
-lateral gate uses half the radial clearance. The moving-hoop test scores
-at 30 Hz and clips the rim at 10 Hz for the same starting phase. Predictions
-can be unreliable near reversals. Space pauses the simulation and reset
-starts a fresh score.
+Keep **live preview** enabled at 1280×720. The robot station waits for a
+confirmed ball, preloads, aims at the predicted rim position and checks
+alignment before firing. Space pauses the simulation.
 
 Both modes check the moving rim band and a box around the backboard at
 intervals of at most 0.5 ms during flight. A clean pass requires the entire
 ball to clear the band. A contact ends the attempt. After a clean pass the
 simulation guides the ball toward the net outlet and reloads automatically.
-Bounces, spin, air drag and net deformation are unmodeled. Without the rig,
-the manual press is illustrative and automatic mode releases immediately.
+Bounces, spin, air drag and net deformation are unmodeled. Without the rig, only illustrative manual shots are available.
 With the rig, both modes wait until the simulated cam releases the lever.
 
 ### Viewer controls
@@ -316,15 +311,12 @@ Press **L** for one cycle or use `./launch.sh mechanism --auto-shoot` to
 run the robot station with a virtual Pico. It holds yaw while waiting for
 the ball, preloads GP1, follows the predicted aim with GP0, and fires after
 alignment. The station uses the configured command-to-rim horizon.
-The standalone viewer without a servo mechanism retains its simple timing demo. A moving hoop can reverse during the
-forecast, so a release can still miss.
 
 Run `./launch.sh check-vision --video /tmp/rig.mp4 --log /tmp/rig.json --states /tmp/rig.jsonl`
 to measure five cycles from −30° to +30° with moving hoops. The check feeds
 only images and timestamps to vision, then scores the results against the
 simulated positions, lever motion, release times and ball flight. An observed
-release is the first frame of lever return. Hidden objects can coast briefly
-and those frames do not count as detections. The optional `--states` file
+release is the first frame of lever return. The ball can coast briefly. Missing hoop tags clear the rim measurement. The optional `--states` file
 contains only vision observations for the [backend](../backend/README.md).
 For a closed-loop test, run `autohoops-sim/.venv/bin/python -B -m backend.check_sim --moving`
 from the repository root.
@@ -353,11 +345,6 @@ Randomisation varies lighting, background, table, clutter, occluders, camera
 pose and lens, sensor settings and hoop speed. The product itself is never
 randomised.
 
-`examples/evaluate_detector.py` scores any `detect(frame)` function. It reports
-detection rate, center error (px and mm), bbox IoU, tracking error and
-velocity/prediction error. `examples/simple_hoop_detector.py` is a basic
-colour-threshold baseline to start from.
-
 ## Performance
 
 Measured on an Apple M5 at 1280×720 with the interactive quality level:
@@ -377,7 +364,7 @@ app/            interactive viewer
 simulation/     product model, environment, renderer, camera, sensor, labels, motion
 configs/        YAML settings
 scripts/        dataset generator, webcam server, benchmarks, validation, GLB export
-examples/       OpenCV loop, example detector, evaluation, shared-memory client
+examples/       OpenCV loop, shared-memory client
 tests/          pytest suite
 ```
 

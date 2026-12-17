@@ -2,8 +2,8 @@
 
 Three unique ArUco tags locate the fixed court, rotating launcher and
 sliding backboard in a calibrated webcam view. The lever moves independently
-of the launcher tag. OpenCV measures its edge or the ball in its cup and
-also tracks the red rim against the white board. A trained model is optional.
+of the launcher tag. OpenCV measures its edge and the ball in the cup.
+The court and backboard tags determine the rim center.
 
 ## First look
 
@@ -114,11 +114,10 @@ Use **S** in `calibrate.py --config config_local.json` to persist the update.
    mechanically and press **Z** with ID 7 fully visible. Recapture this
    fallback if the camera or game moves. A change in lens, zoom, focus
    or resolution requires a new lens calibration.
-5. Check the green cross on the rim. If needed, use **R** to box the full
-   path of the red basket and **O** to box the actual rim opening in one
-   frame. **H** samples a tight patch of red plastic, **B** a tight patch
-   of orange ball, and **T** sets the search region for the separate ball
-   track. Confirm each box with Enter. Press **S** to save `config_local.json`.
+5. Check the projected rim against the opening over the full sweep. Adjust
+   the mount offsets if needed. **B** samples the orange ball and **T** sets
+   the ball search region. Confirm each box with Enter. Press **S** to save
+   `config_local.json`.
    To refine a saved setup, start calibration with `--config config_local.json`.
 
 ```sh
@@ -244,10 +243,10 @@ with positive Z away from the camera.
 | `rig.fit_rejection` | Failed model check with the measured value and limit in pixels, degrees or metres. Null when no bound failed. |
 | `rig.T_camera_base_launcher`, `rig.launcher_yaw_deg` | Court and launcher pair solution before any three-tag refinement. Available independently of tag 2. |
 | `rig.hoop_status`, `rig.launcher_status` | Independent availability. An `inconsistent` launcher passed a pair check but disagreed in the combined fit. Inspect `hoop_error_px`, `launcher_error_px` and `joint_error_px` for each RMS residual. |
-| `rig.rim_px`, `rig.rim_check_px` | Tag-based rim center (amber cross) and distance to the current red rim observation in pixels. The distance is null if either input is unavailable. Setting `hoop.enabled` to false disables red tracking, pixel prediction and the red-based shot check. |
+| `rig.rim_px` | Projected rim center from the court and backboard tags. |
 | `rig.yaw_deg`, `rig.hoop_offset_m` | Rotation about +Z and signed rail displacement along +Y. The relative transform is inverse(`T_base_launcher`) × `T_base_rim`. |
 | `rig.hoop_velocity_m_s`, `launcher.yaw_rate_deg_s` | Measured slopes on the camera clock. Each needs at least three samples over a short window and clears after loss. |
-| `hoop` | Filtered rim center `x_px`, `y_px` and velocity `vx_px_s`, `vy_px_s`. Wait for `velocity_ready`. During a brief gap `observed` is false and the position coasts. After 150 ms the track expires. |
+| `hoop` | Projected center and image velocity. Missing observations clear the track and reset the velocity window. |
 | `launcher.status` | `missing` for no usable unique tag, `uncalibrated` for corners only, `rejected` for an implausible fit and `tracked` for accepted base pose. |
 | `launcher.T_camera_marker`, `marker_camera_m`, `marker_error_px` | Direct pose, center in camera metres and RMS corner error of the launcher paper. These can remain valid when the yaw model fails. The cyan XYZ label uses camera axes (right, down, forward) in mm. |
 | `launcher.T_court_marker` | Launcher paper in the printed court tag's own axes from two independent tag poses. No backboard or pivot calibration is needed. |
@@ -260,7 +259,7 @@ with positive Z away from the camera.
 | `launcher.preload_observed`, `preload_exceeded` | The first requires a seated ball and a pressed lever within the 3–5° band. The second flags a lever above the band. The backend checks for overtravel before the final stroke. |
 | `launcher.last_release_t_s` | Latest observed lever return on the capture clock. This preserves a brief release cue across a delayed USB exchange. |
 | `launcher.last_release_t_s` | Capture time of the latest observed return, initially null. The controller accepts only a release after its current press. |
-| `prediction`, `shot` | Existing hoop prediction and optional manually armed crossing estimate. A lever release alone cannot confirm a ball left the cup or scored. |
+| `prediction`, `shot` | Constant-velocity display diagnostic and optional manually armed crossing estimate. A lever release alone cannot confirm a ball left the cup or scored. |
 
 ## Tune the observations
 
@@ -283,9 +282,8 @@ control frame rate, occupancy debounce and yaw settling independently.
 - `launcher.rate_window_s` and `references.rate_window_s` default to 0.10 s.
   Increase the window for steadier rates at the cost of response time.
   The PID uses its own filtered derivative of measured yaw.
-- Tighten `hoop.roi` and `ball.roi` around the full paths to reduce image
-  processing cost. Keep the rim visible at both ends. The rig profile
-  skips the optional sinusoid fit by default.
+- Limit `ball.roi` to the full ball path. Keep both the court and the moving
+  backboard marker visible throughout the sweep.
 
 ## Check the hardware
 
@@ -305,6 +303,4 @@ control frame rate, occupancy debounce and yaw settling independently.
   A motion entirely between frames is invisible. Try a higher capture rate
   if necessary. Verify the green cross stays on the opening at both ends
   of the hoop's travel, and that horizontal velocity changes sign.
-- The six supplied phone photos show the red basket without a tag. They
-  establish a color and shape baseline. Accurate yaw, cup occupancy and
-  release timing still need validation on the assembled rig.
+- Validate yaw, cup occupancy and release timing on the assembled rig.

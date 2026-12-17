@@ -3,7 +3,6 @@ import argparse,json
 from pathlib import Path
 import cv2,numpy as np
 from checkerboard import MIN_VIEWS, detect_board, draw_board
-from detection import detect
 from launcher import RigPose, marker_corners
 from markers import MarkerDetector, RigLayout
 from vision import open_source, read_config, rig_config
@@ -59,47 +58,38 @@ def main():
                    help='Require this inner-corner grid. Auto-detects 8 5 (iPad) or 9 6 (PDF) by default.')
     p.add_argument('--output', default='config_local.json')
     a = p.parse_args()
-    cfg = rig_config() if a.rig else json.loads(Path(__file__).with_name('config.json').read_text())
-    if a.config:
-        cfg = read_config(a.config)
-    rig = 'launcher' in cfg
+    cfg = read_config(a.config) if a.config else rig_config()
     if a.board and min(a.board) < 3:
         p.error('Each checkerboard dimension must have at least 3 inner corners')
     requested = tuple(sorted(a.board, reverse=True)) if a.board else None
     board, views, rms = requested, [], None
     cap, live = open_source(a.source, cfg)
-    print('H selects hoop color | B ball color | R hoop region | T ball region | O rim offset | S save | Q quit')
-    if rig:
-        detector = MarkerDetector(cfg['launcher'])
-        layout = RigLayout(cfg) if 'references' in cfg else None
-        print('C captures a checkerboard view | X clears views | I fits intrinsics | Z records a launcher-only zero')
+    print('B selects ball color | T ball region | S save | Q quit')
+    detector = MarkerDetector(cfg['launcher'])
+    layout = RigLayout(cfg) if 'references' in cfg else None
+    print('C captures a checkerboard view | X clears views | I fits intrinsics | Z records a launcher-only zero')
     try:
         while True:
             ok,frame=cap.read()
             if not ok: break
-            preview = frame
-            if rig:
-                if frame.shape[:2] != (cfg['camera']['height'], cfg['camera']['width']):
-                    raise ValueError('Set camera width and height to the actual capture resolution')
-                preview = frame.copy()
-                tags = detector.detect(frame)
-                for key, q in tags.items():
-                    color = (255, 230, 0) if key == cfg['launcher']['id'] else (0, 205, 255)
-                    pts = q.round().astype(np.int32)
-                    cv2.polylines(preview, [pts], True, color, 2)
-                    cv2.putText(preview, str(key), tuple(pts[0] - [18, 4]),
-                                cv2.FONT_HERSHEY_SIMPLEX, .6, color, 2)
-                if layout:
-                    cv2.putText(preview, 'Rig tags / ' + layout.estimate(tags)['status'], (12, 28),
-                                cv2.FONT_HERSHEY_SIMPLEX, .7, (0, 205, 255), 2)
-                rim, _ = detect(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), cfg['hoop'])
-                if rim:
-                    cv2.drawMarker(preview, (round(rim.x), round(rim.y)), (0, 255, 0))
-                size, corners = detect_board(frame, requested)
-                preview = draw_board(preview, size, corners, expected=board, captured=len(views), rms=rms)
+            if frame.shape[:2] != (cfg['camera']['height'], cfg['camera']['width']):
+                raise ValueError('Set camera width and height to the actual capture resolution')
+            preview = frame.copy()
+            tags = detector.detect(frame)
+            for key, q in tags.items():
+                color = (255, 230, 0) if key == cfg['launcher']['id'] else (0, 205, 255)
+                pts = q.round().astype(np.int32)
+                cv2.polylines(preview, [pts], True, color, 2)
+                cv2.putText(preview, str(key), tuple(pts[0] - [18, 4]),
+                            cv2.FONT_HERSHEY_SIMPLEX, .6, color, 2)
+            if layout:
+                cv2.putText(preview, 'Rig tags / ' + layout.estimate(tags)['status'], (12, 28),
+                            cv2.FONT_HERSHEY_SIMPLEX, .7, (0, 205, 255), 2)
+            size, corners = detect_board(frame, requested)
+            preview = draw_board(preview, size, corners, expected=board, captured=len(views), rms=rms)
             cv2.imshow('Calibration',preview); key=cv2.waitKey(1 if live else 30)&255
             if key in (ord('q'),27): break
-            if rig and key in map(ord, 'cxiz'):
+            if key in map(ord, 'cxiz'):
                 try:
                     if key == ord('c'):
                         if corners is None:
@@ -124,29 +114,18 @@ def main():
                 continue
             if key==ord('s'):
                 Path(a.output).write_text(json.dumps(cfg,indent=2)+'\n'); print('Saved',a.output); break
-            if key in map(ord,'hbrto'):
-                if key==ord('o'):
-                    if rig:
-                        if rim:
-                            print('Box the rim opening, centred on its physical centre')
-                            x, y, w, h = cv2.selectROI('Calibration', frame, False, False)
-                            if w and h:
-                                ox, oy = cfg['hoop']['offset_px']
-                                cfg['hoop']['offset_px'] = [ox + x + w/2 - rim.x, oy + y + h/2 - rim.y]
-                        continue
-                    print('Select tight marker box, then tight rim-center reference box in same frame')
-                    rects=[cv2.selectROI('Calibration',frame,False,False) for _ in range(2)]
-                    if all(r[2] and r[3] for r in rects):
-                        m,r=rects; cfg['hoop']['offset_px']=[r[0]+r[2]/2-m[0]-m[2]/2,r[1]+r[3]/2-m[1]-m[3]/2]; print('Offset',cfg['hoop']['offset_px'])
-                    continue
+            if key in (ord('b'), ord('t')):
                 x,y,w,h=cv2.selectROI('Calibration',frame,False,False)
-                if not w or not h: continue
-                name='hoop' if key in (ord('h'),ord('r')) else 'ball'
-                if key in (ord('r'),ord('t')): cfg[name]['roi']=[x,y,w,h]; print(name,'ROI',cfg[name]['roi'])
+                if not w or not h:
+                    continue
+                ball = cfg['ball']
+                if key == ord('t'):
+                    ball['roi'] = [x,y,w,h]
                 else:
                     try:
-                        low,high=sample_hsv(frame[y:y+h,x:x+w]); cfg[name]['hsv_low']=low; cfg[name]['hsv_high']=high; print(name,low,high)
-                    except ValueError as e: print(e)
+                        ball['hsv_low'], ball['hsv_high'] = sample_hsv(frame[y:y+h,x:x+w])
+                    except ValueError as exc:
+                        print(exc)
     finally: cap.release(); cv2.destroyAllWindows()
 
 if __name__=='__main__': main()

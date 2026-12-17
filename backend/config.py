@@ -73,7 +73,7 @@ def validate(cfg):
         for key, val in values.items():
             if key == "directory":
                 ok = isinstance(val, str) and bool(val.strip())
-            elif key in ("enabled", "fit_sinusoid"):
+            elif key == "enabled":
                 ok = type(val) is bool
             else:
                 ok = (type(val) in (int, float) and math.isfinite(val)
@@ -123,5 +123,5 @@ def vision_config(cfg, simulated, calibration=None):
     if "matrix" in v["camera"] and any(camera[k] != v["camera"][k] for k in ("width", "height")):
         raise ValueError("Control resolution differs from lens calibration. Match the profile or recalibrate.")
     v["camera"].update(camera)
-    v["prediction"].update({k: cfg["prediction"][k] for k in ("horizon_s", "fit_sinusoid")})
+    v["prediction"]["horizon_s"] = cfg["prediction"]["horizon_s"]
     return v

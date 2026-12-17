@@ -259,38 +259,3 @@ class RedLaneShot:
                     return
         if end >= self.floor_s:
             self.contact, self.last_result = "court", "miss"
-
-    def release_window(self, state, camera):
-        """Decide from this frame's observations, a forecast and fixed cup calibration."""
-        if self.crossing is None:
-            return False, "Below rim height"
-        if self.forecast_s is None:
-            return False, "Check the cam pose and travel"
-        if self.drive and self.drive.yaw_target != self.yaw_deg:
-            return False, "Waiting for yaw to settle"
-        if abs(self.crossing[0] - self.neutral_rim[0]) > self.clearance:
-            return False, "Shot falls outside rim depth"
-        ball, hoop, pred = state["ball"], state["hoop"], state["prediction"]
-        if self.drive:
-            launcher = state.get("launcher")
-            if not launcher or launcher["status"] != "tracked":
-                return False, "Waiting for the launcher marker"
-            if launcher["ball_in_cup"] is not True or launcher["lever"] != "rest":
-                return False, "Waiting for a loaded cup at rest"
-        if not ball or not ball["observed"]:
-            return False, "Waiting for the ball in the cup"
-        if not hoop or not hoop["observed"] or not hoop["velocity_ready"] or not pred:
-            return False, "Waiting for a hoop forecast"
-        if not np.isclose(pred["target_t_s"], state["t_s"] + self.forecast_s):
-            return False, "Waiting for a forecast at rim-crossing time"
-        points = np.array([self.position(state["t_s"]), self.crossing,
-                           self.crossing + [0, self.clearance / 2, 0]])
-        uv, depths = camera.project(points + self.world_offset)
-        if np.any(depths <= camera.near):
-            return False, "Check the webcam pose"
-        m = ball["measurement"]
-        if np.linalg.norm(uv[0] - [m["x_px"], m["y_px"]]) > m["radius_px"]:
-            return False, "Waiting for the ball in the cup"
-        error = pred["x_px"] - uv[1, 0]
-        tolerance = abs(uv[2, 0] - uv[1, 0])
-        return abs(error) <= tolerance, f"Predicted offset {error:+.1f} px"

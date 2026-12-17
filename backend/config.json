@@ -11,7 +11,7 @@
   "prediction": {
     "horizon_s": 0.466, "period_s": 2.831,
     "yaw_lead_s": 0.21, "hoop_gap_s": 0.25,
-    "max_fit_error_m": 0.004, "fit_sinusoid": false
+    "max_fit_error_m": 0.004
   },
   "communication": {"max_age_ms": 150},
   "logging": {"enabled": true, "directory": "output/vision/runs"},

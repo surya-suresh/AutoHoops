@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import numpy as np
-import yaml
 
 from . import geometry as G
 from .geometry import MeshData, T, Rx, Ry, Rz
@@ -65,11 +64,6 @@ class ProductModel:
             if p.name == name:
                 return p
         raise KeyError(name)
-
-
-def load_params(path) -> dict:
-    with open(path) as f:
-        return yaml.safe_load(f)
 
 
 # =============================================================================

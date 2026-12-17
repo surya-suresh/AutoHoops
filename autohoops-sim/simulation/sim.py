@@ -243,9 +243,3 @@ class Simulation:
         self.led_text[side] = text
         if self.renderer is not None:
             self.renderer.set_led_text(side, text)
-
-    def snapshot_state(self) -> dict:
-        return {"t": self.t, "motion_t": self.motion_t, "frame": self.frame, "paused": self.paused,
-                "motor_on": self.motor_on, "mode": self.motion.mode, "coupling": self.coupling,
-                "offsets_m": {s: self.hoop_offset(s) for s in SIDES},
-                "launchers": {s: vars(m.state).copy() for s, m in self.launchers.items()}}

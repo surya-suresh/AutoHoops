@@ -51,16 +51,6 @@ def hoop_target(state):
     return None
 
 
-def rim_pixel(state):
-    # The vision tracker also reports coasted positions. Only take raw detections.
-    hoop = state.get("hoop") or {}
-    m = hoop.get("measurement") or {}
-    xy = (m.get("x_px"), m.get("y_px"))
-    if hoop.get("observed") is True and all(type(v) in (float, int) and math.isfinite(v) for v in xy):
-        return xy
-    return None
-
-
 class HoopFollow:
     def __init__(self, prediction):
         self.cycle = CamCycle(prediction["period_s"])
@@ -98,7 +88,7 @@ class HoopFollow:
 
     def _fit(self, t):
         self.rms = None
-        ts, offsets = np.array([(a, y) for a, y, _ in self.samples]).T
+        ts, offsets = np.array(self.samples).T
         best = self._fit_window(ts, offsets)
         # Starting the motor partway through the history is common. Retry
         # using just the moving segment before the first fast return.
@@ -139,38 +129,10 @@ class HoopFollow:
         self.phase, self.phase_time = phase % self.cycle.times[-1], t
         self.variance = (1 - gain * slope) * var
 
-    def _from_rim(self, xy):
-        if xy is None:
-            return None
-        pairs = [(y, *p) for _, y, p in self.samples if p is not None]
-        if len(pairs) < 8:
-            return None
-        data = np.array(pairs)
-        # Fit both image axes against the measured rail offset. This works
-        # with a tilted camera and rejects red objects away from the rail.
-        y, pixels = data[:, 0], data[:, 1:]
-        if np.ptp(y) < .016:
-            return None
-        dy = y - y.mean()
-        center = pixels.mean(axis=0)
-        slope = dy @ (pixels - center) / (dy @ dy)
-        scale = np.linalg.norm(slope)
-        if scale < 300:  # fewer than 12 pixels per 40 mm
-            return None
-        residual = pixels - center - dy[:, None] * slope
-        if np.sqrt(np.mean(np.sum(residual**2, axis=1))) / scale > .003:
-            return None
-        delta = (xy - center) @ slope / scale**2
-        offset = float(y.mean() + delta)
-        if abs(offset) <= .044 and np.linalg.norm(xy - center - delta * slope) <= 8:
-            return offset
-        return None
-
     def update(self, state, t):
         """Return a bearing for yaw control. Only verified tags refresh history."""
         self.clear_frame()
         self.tag = hoop_target(state)
-        xy = rim_pixel(state)
         if self.tag is not None:
             rig = state["rig"]
             y = rig["hoop_offset_m"]
@@ -180,7 +142,7 @@ class HoopFollow:
                 self.phase = None
             while self.samples and t - self.samples[0][0] > 1.8:
                 self.samples.popleft()
-            self.samples.append((t, y, xy))
+            self.samples.append((t, y))
             self._fit(t)
             self.source = "tag"
             self.gap = 0.
@@ -190,10 +152,7 @@ class HoopFollow:
             self.gap = t - self.samples[-1][0]
             if not 0 < self.gap <= self.max_gap:
                 return None
-            y = self._from_rim(xy)
-            if y is not None:
-                self.source = "rim"
-            elif self.phase is not None:
+            if self.phase is not None:
                 self.source = "cycle"
                 y = self.cycle.offset(self.phase + (t - self.phase_time))
             else:

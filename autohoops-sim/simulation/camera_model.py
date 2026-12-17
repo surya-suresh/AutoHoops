@@ -136,9 +136,6 @@ class CameraModel:
         pitch = np.degrees(np.arcsin(np.clip(f[2], -1, 1)))
         self.R_wc = _rot_from_ypr(yaw, pitch, roll_deg)
 
-    def set_ypr(self, yaw, pitch, roll):
-        self.R_wc = _rot_from_ypr(yaw, pitch, roll)
-
     @property
     def ypr(self):
         return ypr_from_rotation(self.R_wc)
