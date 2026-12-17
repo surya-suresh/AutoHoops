@@ -161,9 +161,12 @@ level rim whose axes stay parallel to the base. If the paper rotates on
 its mount or the board tilts, update the mount geometry too.
 
 A calibrated camera can start at a different angle each session. The court
-tag anchors a fresh pose in each frame. All visible corners refine it
-jointly with the launcher yaw and rail displacement. A fit above 2 px RMS
-or outside the motion bounds is rejected. Keep the webcam still during
+tag anchors a fresh pose in each frame. The tracker checks court + backboard
+and court + launcher separately. When both pass, it refines one shared pose
+with all three tags. A fit above 2 px RMS or outside the motion bounds is
+rejected. If the joint fit fails, the independent hoop estimate stays
+available and the launcher-to-rim transform is withheld. The separate tag
+yaw measurement can still be available. Keep the webcam still during
 a run so image velocities, ROIs and timing stay meaningful. Recheck the
 rim and cup overlays after moving it. The reference tag alone cannot
 measure a missing moving part.
@@ -188,6 +191,38 @@ launcher may keep reporting its own observations while the court tag is
 lost. The rig transforms still clear. The [Pico controller](../backend/README.md)
 requires fresh observations before initiating a cycle.
 
+### Preview a centered launcher
+
+Use a saved full-resolution frame from the calibrated camera with all three
+tags visible, the turntable mechanically centered, the lever at rest and
+one ball seated. Supply the approximate pixel center of that ball in the
+original image. The following example uses a 1280 × 720 frame and a
+cup-specific orange HSV range. Replace the path, coordinates and color
+bounds for your capture. Omit `--cup-orange` to use the normal ball settings.
+
+```bash
+PY=autohoops-sim/.venv/bin/python
+"$PY" -B vision_detection/calibrate_launcher.py \
+  --config vision_detection/config_local.json --centered-rest-frame centered.png \
+  --ball-px 738 562 --cup-orange 8 85 85 24 255 255 \
+  --output output/vision/centered.json
+"$PY" -B -m backend.run --source 0 --config output/vision/centered.json --show
+```
+
+The tool writes a new file and leaves the lens file untouched. It stores
+`launcher.yaw_reference_axes` from tags 6 and 7 at mechanical zero. It sets
+`launcher.center_m` and the tag rotation matrix `launcher.axes` from the court
+and backboard reference. The matrix takes precedence over tilt and in-plane
+rotation. The ball outline refines the click within five pixels.
+`launcher.lever_offset_m` corrects the ball, lip and cup projections at the
+nominal ball depth. `launcher.cup.orange` affects only the cup test.
+
+This reference assumes the CAD pivot and ball depth. One angle cannot
+verify either. The backend rejects `--port` with `calibration_mode: single_view`.
+Check separate images for a seated ball and resting lever, then verify
+empty, press and release states and the pivot at multiple measured yaw
+angles before using a hardware profile. A displaced tag needs a fresh check.
+
 ## Reading a frame
 
 The rig profile writes schema 2 JSON, one record per captured frame.
@@ -196,13 +231,19 @@ with positive Z away from the camera.
 
 | Field | Interpretation |
 | --- | --- |
-| `rig.status` | `tracked` for all three, `partial` if the court is visible but one or both moving tags are missing, `missing` without the court, `uncalibrated` without usable lens data or `rejected` for a bad fit. Unobservable transforms are null. |
-| `rig.corners_px`, `rig.error_px` | Decoded black corners keyed by ID and RMS reprojection error. |
+| `rig.status` | `tracked` for a consistent three-tag fit, `partial` for a valid subset, `missing` without the court, `uncalibrated` without usable lens data or `rejected` when no attempted fit passes. Unobservable transforms are null. |
+| `rig.corners_px`, `rig.error_px` | Decoded black corners keyed by ID and RMS reprojection error of the last evaluated fit. |
+| `rig.hoop_status`, `rig.launcher_status` | Independent availability. An `inconsistent` launcher passed a pair check but disagreed in the combined fit. Inspect `hoop_error_px`, `launcher_error_px` and `joint_error_px` for each RMS residual. |
+| `rig.rim_px`, `rig.rim_check_px` | Tag-based rim center (amber cross) and distance to the current red rim observation in pixels. The distance is null if either input is unavailable. Setting `hoop.enabled` to false disables red tracking, pixel prediction and the red-based shot check. |
 | `rig.yaw_deg`, `rig.hoop_offset_m` | Rotation about +Z and signed rail displacement along +Y. The relative transform is inverse(`T_base_launcher`) × `T_base_rim`. |
 | `rig.hoop_velocity_m_s`, `launcher.yaw_rate_deg_s` | Measured slopes on the camera clock. Each needs at least three samples over a short window and clears after loss. |
 | `hoop` | Filtered rim center `x_px`, `y_px` and velocity `vx_px_s`, `vy_px_s`. Wait for `velocity_ready`. During a brief gap `observed` is false and the position coasts. After 150 ms the track expires. |
 | `launcher.status` | `missing` for no usable unique tag, `uncalibrated` for corners only, `rejected` for an implausible fit and `tracked` for accepted base pose. |
-| `launcher.pivot_camera_m`, `marker_camera_m`, `yaw_deg` | Fixed rotation center from the court or zero view, current marker center and signed yaw around the upright axis relative to zero. `error_px` is the RMS corner residual. |
+| `launcher.T_camera_marker`, `marker_camera_m`, `marker_error_px` | Direct pose, center in camera metres and RMS corner error of the launcher paper. These can remain valid when the yaw model fails. The cyan XYZ label uses camera axes (right, down, forward) in mm. |
+| `launcher.T_court_marker` | Launcher paper in the printed court tag's own axes from two independent tag poses. No backboard or pivot calibration is needed. |
+| `launcher.marker_yaw_deg`, `marker_yaw_rate_deg_s` | Tag angle and rate for PID feedback. Uses the court orientation and tag 7 corners with free translation. Requires both tags, calibrated intrinsics and a known zero orientation. Missing or rejected measurements clear the rate. |
+| `launcher.marker_heading_deg`, `marker_tilt_error_deg`, `marker_yaw_error_px` | Initial angle from relative orientation, residual tilt away from pure yaw and RMS corner error after fitting yaw. The reference is `yaw_reference_axes` if present or the nominal mount orientation. |
+| `launcher.pivot_camera_m`, `yaw_deg` | Modeled rotation center from the court or zero view and signed yaw of the geometry fit used for the cup. `error_px` is the RMS corner residual for that model. Older logs without `marker_yaw_deg` use this yaw for replay. |
 | `launcher.cup_px`, `ball_in_cup` | Projected cup center and occupancy. True means loaded, false means empty and null means uncertain. The separate `ball` track can follow a loose ball. |
 | `launcher.lever_deg`, `lever` | Estimated depression in one-degree steps from 0 to 7, and `rest`, `press`, `release` or `unknown`. A press starts at 3° and the first observed return to 1° or less reports release for one frame. |
 | `launcher.preload_observed`, `preload_exceeded` | The first requires a seated ball and a pressed lever within the 3–5° band. The second flags a lever above the band. The backend checks for overtravel before the final stroke. |

@@ -19,8 +19,40 @@ def square(size):
     return size / 2 * np.array([[-1., 1, 0], [1, 1, 0], [1, -1, 0], [-1, -1, 0]])
 
 
+def measure_tag(square, corners, K, dist, max_error):
+    """Independent pose check without assuming the distance between mounts."""
+    if (K.shape != (3, 3) or dist.size not in (4, 5, 8, 12, 14)
+            or min(K[0, 0], K[1, 1]) <= 0 or not np.isfinite(K).all() or not np.isfinite(dist).all()):
+        return None, None
+    ok, r, t = cv2.solvePnP(square, corners, K, dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+    if not ok:
+        return None, None
+    r, t = cv2.solvePnPRefineLM(square, corners, K, dist, r, t)
+    R = cv2.Rodrigues(r)[0]
+    pixels = cv2.projectPoints(square, r, t, K, dist)[0].reshape(4, 2)
+    error = float(np.linalg.norm(pixels - corners) / 2)
+    if (not np.isfinite(error) or error > max_error or np.min(square @ R[2] + t[2, 0]) <= 0
+            or R[:, 2] @ t.ravel() >= 0):
+        return None, None
+    return transform(R, t.ravel()), error
+
+
+def tag_pose(square, corners, K, dist, max_error):
+    return measure_tag(square, corners, K, dist, max_error)[0]
+
+
+def rotation_axes(values):
+    axes = np.asarray(values, float)
+    if (axes.shape != (3, 3) or not np.allclose(axes.T @ axes, np.eye(3), atol=1e-6)
+            or np.linalg.det(axes) < 0):
+        raise ValueError('Marker axes must be a proper rotation')
+    return axes
+
+
 def mount(marker):
     """Local paper coordinates are right, up the page, out of the page."""
+    if 'axes' in marker:
+        return transform(rotation_axes(marker['axes']), marker['center_m'])
     tilt = np.radians(marker['tilt_deg'])
     c, s = np.cos(tilt), np.sin(tilt)
     axes = np.array([[0, -c, s], [1, 0, 0], [0, s, c]])
@@ -80,6 +112,9 @@ class RigLayout:
     def estimate(self, tags):
         result = dict(status='missing', corners_px={str(i): tags[i].tolist() for i in self.ids if i in tags},
                       T_camera_base=None, T_base_launcher=None, T_base_rim=None,
+                      rim_px=None,
+                      hoop_status='missing', launcher_status='missing',
+                      hoop_error_px=None, launcher_error_px=None, joint_error_px=None,
                       T_launcher_rim=None, hoop_offset_m=None, yaw_deg=None, error_px=None)
         if self.ids[0] not in tags:
             return result
@@ -89,28 +124,60 @@ class RigLayout:
                 min(K[0, 0], K[1, 1]) <= 0 or not np.isfinite(K).all() or not np.isfinite(dist).all()):
             result['status'] = 'uncalibrated'
             return result
-        present = [i for i, key in enumerate(self.ids) if key in tags]
-        pixels = np.vstack([tags[self.ids[i]] for i in present])
-        result['status'] = 'rejected'
-        try:
-            T, yaw, offset, error = self._fit(present, pixels, K, dist)
-        except (cv2.error, np.linalg.LinAlgError, ValueError):
+        # Each moving part must agree with the court independently. Only
+        # refine the shared camera pose when all three tags are consistent.
+        def fit(indices, role):
+            pixels = np.vstack([tags[self.ids[i]] for i in indices])
+            try:
+                T, yaw, offset, error = self._fit(indices, pixels, K, dist)
+            except (cv2.error, np.linalg.LinAlgError, ValueError):
+                return None
+            if not np.all(np.isfinite([yaw, offset, error])) or not np.isfinite(T).all():
+                return None
+            result['error_px'] = error
+            if role:
+                result[role + '_error_px'] = error
+            if (error > self.refs['max_error_px'] or abs(yaw) > self.max_yaw
+                    or abs(offset) > self.refs['max_offset_m']):
+                return None
+            return T, yaw, offset
+
+        _, arm, board = self.ids
+        if board not in tags and arm not in tags:
+            base = fit([0], None)
+            result['status'] = 'partial' if base else 'rejected'
+            if base:
+                result['T_camera_base'] = base[0].tolist()
             return result
-        if not np.all(np.isfinite([yaw, offset, error])) or not np.isfinite(T).all():
-            return result
-        result['error_px'] = error
-        if (error > self.refs['max_error_px'] or abs(yaw) > self.max_yaw
-                or abs(offset) > self.refs['max_offset_m']):
-            return result
-        result.update(status='tracked' if len(present) == 3 else 'partial', T_camera_base=T.tolist())
-        if 1 in present:
+        hoop = fit([0, 2], 'hoop') if board in tags else None
+        launcher = fit([0, 1], 'launcher') if arm in tags else None
+        if board in tags:
+            result['hoop_status'] = 'tracked' if hoop else 'rejected'
+        if arm in tags:
+            result['launcher_status'] = 'tracked' if launcher else 'rejected'
+        if hoop and launcher:
+            # Only authorize a relative pose if a single camera explains
+            # both pairs. A shifted paper mount can pass a pair in isolation.
+            launcher = fit([0, 1, 2], 'joint')
+            if launcher:
+                hoop = launcher
+            else:
+                result['launcher_status'] = 'inconsistent'
+        result['status'] = 'partial' if hoop or launcher else 'rejected'
+        if hoop:
+            T, _, offset = hoop
+            H = transform(np.eye(3), self.rim + [0, offset, 0])
+            uv = cv2.projectPoints(H[:3, 3].copy(), T[:3, :3], T[:3, 3], K, dist)[0]
+            result.update(T_camera_base=T.tolist(), T_base_rim=H.tolist(),
+                          hoop_offset_m=offset, rim_px=uv.ravel().tolist())
+        if launcher:
+            T, yaw, _ = launcher
             L = transform(cv2.Rodrigues(np.array([0., 0., np.radians(yaw)]))[0], np.zeros(3))
             result.update(T_base_launcher=L.tolist(), yaw_deg=yaw)
-        if 2 in present:
-            H = transform(np.eye(3), self.rim + [0, offset, 0])
-            result.update(T_base_rim=H.tolist(), hoop_offset_m=offset)
-            if 1 in present:
-                result['T_launcher_rim'] = (np.linalg.inv(L) @ H).tolist()
+            if hoop:
+                result.update(status='tracked', T_launcher_rim=(np.linalg.inv(L) @ H).tolist())
+            else:
+                result['T_camera_base'] = T.tolist()
         return result
 
     def _fit(self, present, pixels, K, dist):

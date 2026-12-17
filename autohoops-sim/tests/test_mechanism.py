@@ -389,6 +389,7 @@ def test_three_tags_register_the_game_from_pixels_without_a_zero(monkeypatch):
             assert rig["yaw_deg"] == pytest.approx(yaw, abs=1.5)
             assert rig["hoop_offset_m"] == pytest.approx(offset, abs=.003)
             assert state["launcher"]["yaw_deg"] == pytest.approx(rig["yaw_deg"], abs=.01)
+            assert state["launcher"]["marker_yaw_deg"] == pytest.approx(yaw, abs=.75)
             markers = cam.ground_truth["markers"]
             assert {m["id"] for m in markers.values()} == {2, 6, 7}
             for m in markers.values():

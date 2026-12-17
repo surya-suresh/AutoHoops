@@ -13,6 +13,11 @@ def _clamp(x, limit):
     return max(-limit, min(limit, x))
 
 
+def measured_yaw(launcher):
+    """Use the independent tag angle. Old replay logs only contain joint yaw."""
+    return launcher.get("marker_yaw_deg", launcher.get("yaw_deg"))
+
+
 def preload_confirmed(launcher):
     """Require positive visual evidence both before and after a USB ticket wait."""
     angle = launcher.get("lever_deg")
@@ -225,6 +230,15 @@ class GameController:
         else:
             self._stop("command_rejected")
 
+    def tracking_valid(self, state):
+        """Use the same fresh observation gate at decision and USB send time."""
+        if (state.get("rig") or {}).get("status") != "tracked":
+            return False
+        check = getattr(self.policy, "hoop_observed", None)
+        if check is not None:
+            return check(state)
+        return (state.get("hoop") or {}).get("observed") is True
+
     def _forecast(self, state, tracked):
         self.target, self._window = None, False
         if tracked:
@@ -240,7 +254,7 @@ class GameController:
 
     def _aim(self, launcher, tracked, started):
         """Hold the initial yaw until the Pico and the camera agree on preload."""
-        measured, lever = launcher["yaw_deg"], launcher["lever"]
+        measured, lever = measured_yaw(launcher), launcher["lever"]
         if abs(measured) > self.pid.limit:
             self._stop("yaw_out_of_range")
             return
@@ -326,10 +340,9 @@ class GameController:
             return self.get_state()
         self._last_t = t
         launcher = state.get("launcher") or {}
-        measured, present = launcher.get("yaw_deg"), launcher.get("ball_in_cup")
+        measured, present = measured_yaw(launcher), launcher.get("ball_in_cup")
         resting = launcher.get("lever") == "rest"
-        tracked = ((state.get("rig") or {}).get("status") == "tracked"
-                   and (state.get("hoop") or {}).get("observed") is True)
+        tracked = self.tracking_valid(state)
         # At high frame rates the departing ball can overlap the cup on the
         # return edge. Keep that observation, but never count it as empty.
         returning = (self.game_state == "release" and present is None

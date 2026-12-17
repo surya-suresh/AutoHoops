@@ -11,6 +11,7 @@ import numpy as np
 
 from backend.config import load_config, vision_config
 from backend.dashboard import dashboard
+from backend.host import CamPolicy, RailPolicy, PixelPolicy
 from backend.run import Operator, configure, main, options, press_allowed, run_live, show
 from backend.session import Session
 from backend.stream import Observation
@@ -95,6 +96,61 @@ class RuntimeTests(unittest.TestCase):
         op.key(ord("a"))
         self.assertEqual(op.take(), "launch")
         self.assertIsNone(op.take())
+
+    def test_tag_only_gate_applies_to_control_and_usb(self):
+        op = Operator(150)
+        stream = Mock(error=None)
+        stream.raw.closed = False
+        item = stream.latest = observation(4)
+        item.state['hoop'] = None
+        rim = np.eye(4)
+        rim[0, 3] = -.23
+        rig = item.state['rig']
+        rig.update(hoop_status='tracked', T_base_rim=rim.tolist(), hoop_offset_m=.01,
+                   hoop_velocity_m_s=0.)
+        game = self.session.controller
+        game.policy = PixelPolicy(500, 10)
+        self.assertFalse(game.tracking_valid(item.state))
+        for policy in (CamPolicy(), RailPolicy(vision_config(self.cfg, True)['camera'])):
+            game.policy = policy
+            self.assertTrue(game.tracking_valid(item.state))
+            self.assertTrue(press_allowed(op, stream, item, game, True, preload=True))
+            self.assertIsNotNone(policy(item.state))
+            for key, value in [('status', 'partial'), ('hoop_status', 'rejected'),
+                               ('T_base_rim', None), ('hoop_offset_m', float('nan'))]:
+                original, rig[key] = rig[key], value
+                item.state['hoop'] = dict(observed=True)
+                self.assertFalse(game.tracking_valid(item.state))
+                self.assertIsNone(policy(item.state))
+                self.assertFalse(press_allowed(op, stream, item, game, True, preload=True))
+                rig[key] = original
+                item.state['hoop'] = None
+
+    def test_single_view_is_preview_only(self):
+        v = vision_config(self.cfg, True)
+        v['launcher']['calibration_mode'] = 'single_view'
+        args = ['--source', '0', '--config', str(self.write(v))]
+        self.assertFalse(configure(options(args))['hardware'])
+        with self.assertRaisesRegex(ValueError, 'preview only'):
+            configure(options(args + ['--port', '/dev/mock']))
+
+    def test_pid_and_ticket_use_tag_measurement_not_joint_yaw(self):
+        game = self.session.controller
+        op = Operator(150)
+        stream = Mock(error=None)
+        stream.raw.closed = False
+        for i in range(4):
+            item = observation(i, yaw=10.)
+            item.state['launcher']['marker_yaw_deg'] = 0.
+            game.update(item.state, item.t_s)
+        self.assertTrue(game.request_launch())
+        item = observation(4, yaw=10.)
+        item.state['launcher']['marker_yaw_deg'] = 0.
+        self.assertEqual(game.update(item.state, item.t_s)['command_deg'], 0.)
+        stream.latest = observation(5, yaw=10.)
+        for yaw, allowed in [(0., True), (5., False), (None, False)]:
+            stream.latest.state['launcher']['marker_yaw_deg'] = yaw
+            self.assertEqual(press_allowed(op, stream, item, game, True, preload=True), allowed)
 
     def test_new_cue_can_veto_single_use_usb_ticket(self):
         op = Operator(150)

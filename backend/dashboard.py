@@ -2,6 +2,8 @@
 import cv2
 import numpy as np
 
+from .control import measured_yaw
+
 
 def _val(value, digits=1, unit=""):
     return "--" if value is None else f"{value:.{digits}f}{unit}"
@@ -55,11 +57,15 @@ def dashboard(image, state, game, metrics, draw, *, hardware=False):
         detail += f"   {game['preload_count']} frames"
     row(179, "Preload", detail, green if seen else white)
     heading(217, "YAW    /    DEGREES")
-    row(245, "Measured  /  target", _val(launcher.get("yaw_deg"), 2) + " / " + _val(game["target_deg"], 2))
+    text("Rig fit " + _val(launcher.get("yaw_deg"), 2, " deg"), 217, muted, .47, x=right-145)
+    source = "Tag" if "marker_yaw_deg" in launcher else "Measured"
+    row(245, source + "  /  target", _val(measured_yaw(launcher), 2) + " / " + _val(game["target_deg"], 2))
     row(272, "Command  /  error", _val(game["command_deg"], 2) + " / " + _val(game["error_deg"], 2))
     row(299, "P     I     D", "   ".join(_val(game["pid"][k], 2) for k in ("p", "i", "d")))
     row(326, "Settled  /  window", " / ".join("yes" if game[k] else "no" for k in ("settled", "window_open")))
-    heading(376, "HOOP    /    RAIL")
+    heading(376, "HOOP    /    " + rig.get("hoop_status", "rail").upper())
+    if rig.get("rim_check_px") is not None:
+        text(f"Red gap {rig['rim_check_px']:.1f} px", 376, muted, .46, x=right-135)
     row(403, "Position", _val(None if actual is None else actual*1000, 1, " mm"))
     row(430, "Velocity", _val(None if velocity is None else velocity*1000, 1, " mm/s"))
     row(457, "Forecast", _val(metrics.get("forecast_mm"), 1, " mm"))

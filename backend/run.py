@@ -7,7 +7,7 @@ from threading import Event, Thread
 import time
 
 from .config import load_config, make_policy, validate, vision_config, vision_module
-from .control import preload_confirmed
+from .control import measured_yaw, preload_confirmed
 from .dashboard import dashboard
 from .session import RunLog, Session
 from .stream import LiveVision, Observation
@@ -61,6 +61,8 @@ def configure(args):
         cfg["camera"]["device"] = int(args.source)
     validate(cfg)
     v = vision_config(cfg, sim, args.config)
+    if args.port and v["launcher"].get("calibration_mode") == "single_view":
+        raise ValueError("Single-view calibration is for preview only. Verify the yaw pivot before connecting a Pico.")
     if args.port and not (v["camera"].get("matrix") and v["camera"].get("distortion")):
         raise ValueError("Calibrate the lens before connecting a Pico")
     return dict(control=cfg, vision=v, profile=profile, source=str(args.states or args.source),
@@ -116,10 +118,9 @@ def press_allowed(op, stream, item, controller, shared, *, preload=False):
         return False
     state = latest.state
     launcher = state.get("launcher") or {}
-    yaw = launcher.get("yaw_deg")
+    yaw = measured_yaw(launcher)
     if not (state.get("schema") == 2
-            and (state.get("rig") or {}).get("status") == "tracked"
-            and (state.get("hoop") or {}).get("observed") is True
+            and controller.tracking_valid(state)
             and launcher.get("status") == "tracked"
             and launcher.get("ball_in_cup") is True and type(yaw) in (int, float)
             and math.isfinite(yaw) and abs(yaw) <= controller.pid.limit):
@@ -130,12 +131,12 @@ def press_allowed(op, stream, item, controller, shared, *, preload=False):
                                  or not math.isfinite(released) or released > item.t_s):
         return False
     if preload:
-        start = (item.state.get("launcher") or {}).get("yaw_deg")
+        start = measured_yaw(item.state.get("launcher") or {})
         return (launcher.get("lever") == "rest" and type(start) in (int, float)
                 and abs(yaw - start) <= controller.pid.tolerance)
     if latest is not item:
         # This sample hasn't passed through the PID settle check yet.
-        rate = launcher.get("yaw_rate_deg_s")
+        rate = launcher.get("marker_yaw_rate_deg_s" if "marker_yaw_deg" in launcher else "yaw_rate_deg_s")
         if type(rate) not in (int, float) or not abs(rate) <= controller.pid.settle_rate:
             return False
     return (preload_confirmed(launcher) and controller.target is not None

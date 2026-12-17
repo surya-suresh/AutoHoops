@@ -9,7 +9,7 @@ from .transport import DryRun, MockServos, SerialLink  # original public imports
 
 def forecast_x(state, horizon_s):
     pred = state.get("prediction")
-    if (not pred or not state["hoop"].get("velocity_ready")
+    if (not pred or not (state.get("hoop") or {}).get("velocity_ready")
             or abs(pred["target_t_s"] - state["t_s"] - horizon_s) > 0.01
             or not math.isfinite(pred["target_t_s"]) or not math.isfinite(pred["x_px"])):
         return None
@@ -32,6 +32,22 @@ class PixelPolicy:
         return None if x is None else ((x - self.center) / self.scale, True)
 
 
+def tag_observed(state):
+    """Require a fresh physical rail position and a usable forward distance."""
+    import numpy as np
+    rig = state.get("rig") or {}
+    offset = rig.get("hoop_offset_m")
+    if (rig.get("status") != "tracked" or rig.get("hoop_status", "tracked") != "tracked"
+            or isinstance(offset, bool) or not isinstance(offset, (float, int))
+            or not math.isfinite(offset) or abs(offset) > .044):
+        return False
+    try:
+        rim = np.asarray(rig.get("T_base_rim"), float)
+    except (ValueError, TypeError):
+        return False
+    return bool(rim.shape == (4, 4) and np.isfinite(rim).all() and rim[0, 3] < 0)
+
+
 class RailPolicy:
     """Convert a forecast displacement to yaw using the observed rail geometry."""
 
@@ -44,13 +60,31 @@ class RailPolicy:
         self.horizon = horizon_s
         self.predicted_offset_m = None
 
+    @staticmethod
+    def hoop_observed(state):
+        if "hoop_offset_m" in (state.get("rig") or {}):
+            return tag_observed(state)
+        return (state.get("hoop") or {}).get("observed") is True
+
     def __call__(self, state):
+        self.predicted_offset_m = None
+        rig = state.get("rig") or {}
+        if "hoop_offset_m" in rig:
+            speed = rig.get("hoop_velocity_m_s")
+            if (not tag_observed(state) or type(speed) not in (int, float)
+                    or not math.isfinite(speed)):
+                return None
+            lateral = rig["hoop_offset_m"] + self.horizon * speed
+            return self._target(lateral, rig["T_base_rim"][0][3])
+        return self._legacy_forecast(state)
+
+    def _legacy_forecast(self, state):
+        """Replay older states that only recorded image velocity."""
         import cv2
         import numpy as np
-        self.predicted_offset_m = None
         x = forecast_x(state, self.horizon)
         rig = state.get("rig")
-        if x is None or not rig or rig.get("status") != "tracked":
+        if x is None or not rig or rig.get("status") != "tracked" or not self.hoop_observed(state):
             return None
         base = np.asarray(rig.get("T_camera_base"), float)
         rim = np.asarray(rig.get("T_base_rim"), float)
@@ -66,14 +100,19 @@ class RailPolicy:
         if abs(dx) < 3:  # too little horizontal motion to invert reliably
             return None
         lateral = rim[1, 3] + (x - state["hoop"]["x_px"]) * .02 / dx
+        return self._target(lateral, rim[0, 3])
+
+    def _target(self, lateral, forward):
         self.predicted_offset_m = float(lateral)
         if abs(lateral) > .044:
             return 0., False
-        return math.degrees(math.atan2(-lateral, -rim[0, 3])), True
+        return math.degrees(math.atan2(-lateral, -forward)), True
 
 
 class CamPolicy:
     """Estimate the phase of the measured cam from recent board observations."""
+
+    hoop_observed = staticmethod(tag_observed)
 
     def __init__(self, horizon_s=.466, *, period_s=2.831, max_fit_error_m=.004, max_spread_m=.008):
         import numpy as np
@@ -91,7 +130,7 @@ class CamPolicy:
         import numpy as np
         self.predicted_offset_m = None
         rig = state.get("rig") or {}
-        if rig.get("status") != "tracked" or rig.get("hoop_offset_m") is None:
+        if not self.hoop_observed(state):
             return None
         t = state["t_s"]
         if self.samples and t - self.samples[-1][0] > .15:

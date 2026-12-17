@@ -56,6 +56,29 @@ yaw, target, servo command, error, PID terms, rail position, speed, forecast
 and timing. Positive yaw turns the cup toward the red player's left at the rim.
 A positive rail offset moves the rim toward that player's right.
 
+**Tag / target** compares the launcher angle from tag 7 to the requested
+yaw. The PID and final USB check use that tag angle. Tag 6 supplies the
+machine axes. The angle fit allows the center of tag 7 to move freely
+and uses no backboard, ball or pivot position. **Rig fit** is the separate
+geometry check used for projecting the cup. A visible tag can give a yaw
+reading even when the cup pose is unavailable. Motion still requires a
+consistent rig, a known ball and lever state, and authorization.
+
+The amber cross marks the rim center projected from the court and
+backboard tags. **Red gap** is the distance in pixels to the red rim
+tracker when it has a current observation. The `cam` and `rail` policies
+use the tags for aiming. Set `hoop.enabled` to `false` in the vision JSON
+to skip red detection or run this check with mock servos from the repo root.
+
+```bash
+autohoops-sim/.venv/bin/python -B -m backend.check_sim --moving --no-red-rim
+```
+
+A partial rig can still show a rail position and speed. The controller
+and the final USB check require a consistent three-tag pose. A
+[single-view reference](../vision_detection/RIG.md#preview-a-centered-launcher)
+works with mock servos only.
+
 With mock servos and `--show`, press **K** to toggle a live checkerboard
 overlay. The preview marks 40 inner corners on the 9 × 6 iPad pattern or
 54 on the 10 × 7 printed pattern. The check only runs in the preview and is
@@ -65,7 +88,7 @@ use the [camera calibration window](../vision_detection/RIG.md#mount-and-calibra
 | Game state | Entry and next cue |
 | --- | --- |
 | `waiting_for_ball` | Initial or recovered state. Wait for three consecutive observations of a seated ball with the lever resting. |
-| `ball_in` | Both servos stay idle. **A** authorizes one cycle with a fresh seated ball, lever at rest, all three tags, a visible rim and a valid target. Recheck before moving. |
+| `ball_in` | Both servos stay idle. **A** authorizes one cycle with a fresh seated ball, lever at rest, a consistent three-tag pose and a valid target. Pixel aiming also requires a fresh red rim observation. Recheck before moving. |
 | `preloading` | Hold the measured yaw and move the lever toward its intermediate position. Wait for the Pico to report tracking and the camera to see three consecutive in-range observations with the ball seated. |
 | `aiming` | Hold the preload. The camera measures launcher yaw and the PID follows the forecast target. Require error within 0.7° and speed at or below 4°/s for 80 ms. |
 | `ready` | Keep checking alignment. Return to aiming if it drifts. On a subsequent settled sample with the forecast window open, request one final press. |
@@ -99,7 +122,7 @@ Use `--config` for the separate lens and vision calibration.
 | --- | --- |
 | `camera.device / width / height / fps` | 0, 1280 × 720, 30 FPS. Match the calibrated resolution. Check the actual mode printed at startup. |
 | `pid.kp / ki / kd` | 0.28, 0.65/s, 0.008 s. Corrections to an absolute target in degrees, using capture intervals. |
-| `pid.integral_limit_deg / derivative_tau_s` | 3° integral contribution, 0.06 s filter on measured yaw rate. Integration stops when saturation would worsen windup. |
+| `pid.integral_limit_deg / derivative_tau_s` | 3° integral contribution. The measured yaw rate filter uses 0.06 s on hardware and 0.03 s in simulation. Integration stops when saturation would worsen windup. |
 | `yaw.limit_deg / rate_deg_s` | ±30°, 120°/s. Host travel and slew limits. Check physical endpoints and rate separately on the Pico. |
 | `yaw.tolerance_deg / max_settle_rate_deg_s / settle_ms` | 0.7°, 4°/s, 80 ms. Hold the last command in tolerance and keep checking the moving target and measured speed. |
 | `ball.present_frames / empty_frames` | 3 / 3. Count consecutive control observations. At 60 FPS consider increasing these counts if the same time filter is needed. |
@@ -240,10 +263,13 @@ Use `--policy my_module:decide` to supply your own function.
 - `cam` fits up to 1.8 s of board observations to the
   [recorded cam curve](../autohoops-sim/configs/hoop/cycle.csv). It needs
   at least eight samples over 0.4 s. Use this for the measured moving mode.
-- `rail` converts forecast pixels to metres using lens and rail geometry.
+- `rail` predicts the tag-derived rail displacement using the measured
+  velocity. Older logs without `hoop_offset_m` use the pixel forecast and lens geometry.
   It withholds a press outside ±44 mm. A linear forecast can miss reversals.
 - `--center-px X --px-per-degree K` selects a signed linear pixel calibration.
-  Remeasure after changing camera placement.
+  Remeasure after changing camera placement. Keep red detection enabled
+  for this policy, red-based shot estimates and custom policies that
+  depend on a visible rim.
 
 ```python
 from backend.config import load_config, make_policy, vision_config

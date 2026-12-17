@@ -84,7 +84,10 @@ class VisionPipeline:
         if self.launcher and frame.shape[:2] != (camera['height'], camera['width']):
             raise ValueError('Frame resolution does not match the rig calibration')
         hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
-        hd,hm=detect(hsv,self.cfg['hoop'],self.hoop.expected(t))
+        if self.cfg['hoop'].get('enabled', True):
+            hd,hm=detect(hsv,self.cfg['hoop'],self.hoop.expected(t))
+        else:
+            hd,hm=None,np.zeros(frame.shape[:2], np.uint8)
         launcher = self.launcher.update(frame, hsv, t) if self.launcher else None
         h=self.hoop.update(t,hd)
         b,bm=self._track_ball(hsv, launcher, t)
@@ -97,12 +100,19 @@ class VisionPipeline:
             state['schema'] = 2
             state['launcher'] = launcher
             if self.launcher.rig is not None:
-                state['rig'] = self.launcher.rig
+                rig = state['rig'] = self.launcher.rig
+                rig['rim_check_px'] = None
+                if rig['rim_px'] is not None and h and h['observed']:
+                    rig['rim_check_px'] = math.dist(rig['rim_px'], [h['x_px'], h['y_px']])
         return state, (hm, bm)
 
 
 def launcher_label(s):
-    yaw = s['status'] if s['yaw_deg'] is None else f"yaw {s['yaw_deg']:+.1f} deg"
+    yaw = f"fit {s['status']}" if s['yaw_deg'] is None else f"fit {s['yaw_deg']:+.1f} deg"
+    if s.get('marker_yaw_deg') is not None:
+        yaw = f"tag yaw {s['marker_yaw_deg']:+.1f} deg   " + yaw
+    elif s.get('marker_camera_m') is not None:
+        yaw = 'seen   ' + yaw
     cup = {None: 'unknown', True: 'loaded', False: 'empty'}[s['ball_in_cup']]
     lever = "preload range" if s.get('preload_observed') else s['lever']
     return f"ID {s['marker_id']}  {yaw}   cup {cup}   lever {lever}"
@@ -112,6 +122,9 @@ def draw(frame,state,*,show_diagnostics=True):
         s = state['launcher']
         rig = state.get('rig')
         if rig:
+            if rig.get('rim_px') is not None:
+                cv2.drawMarker(frame, tuple(np.rint(rig['rim_px']).astype(np.int32)),
+                               (0, 205, 255), cv2.MARKER_CROSS, 21, 2)
             for marker_id, corners in rig['corners_px'].items():
                 pts = np.rint(corners).astype(np.int32)
                 if int(marker_id) != s['marker_id']:
@@ -122,14 +135,22 @@ def draw(frame,state,*,show_diagnostics=True):
             points = np.rint(s['corners_px']).astype(np.int32)
             cv2.polylines(frame, [points], True, (255, 230, 0), 2, cv2.LINE_AA)
             cv2.circle(frame, tuple(points[0]), 4, (255, 230, 0), -1)
+            if s.get('marker_camera_m') is not None:
+                xyz = '  '.join(f'{v * 1000:.0f}' for v in s['marker_camera_m'])
+                label = f"Tag {s['marker_id']}  XYZ {xyz} mm"
+                left = min(max(5, points[:, 0].min()), max(5, frame.shape[1] - 280))
+                y = max(20, points[:, 1].min() - 12)
+                for color, width in [((0, 0, 0), 3), ((255, 230, 0), 1)]:
+                    cv2.putText(frame, label, (left, y), cv2.FONT_HERSHEY_SIMPLEX,
+                                .50, color, width, cv2.LINE_AA)
         if s['cup_px'] is not None:
             cv2.drawMarker(frame, tuple(np.rint(s['cup_px']).astype(np.int32)),
                            (255, 230, 0), cv2.MARKER_CROSS, 15, 2)
         if show_diagnostics:
             hoop = state['hoop']
-            label = 'rim missing'
+            label = 'Red rim unavailable'
             if hoop:
-                label = f"rim ({hoop['x_px']:.0f}, {hoop['y_px']:.0f}) px"
+                label = f"Red rim ({hoop['x_px']:.0f}, {hoop['y_px']:.0f}) px"
                 if hoop['velocity_ready']:
                     label += f"   velocity ({hoop['vx_px_s']:+.0f}, {hoop['vy_px_s']:+.0f}) px/s"
                 if not hoop['observed']:
@@ -139,6 +160,8 @@ def draw(frame,state,*,show_diagnostics=True):
                     info = 'Rig ' + rig['status']
                     if rig['hoop_offset_m'] is not None:
                         info += f"   rail {1000 * rig['hoop_offset_m']:+.1f} mm"
+                    if rig.get('rim_check_px') is not None:
+                        info += f"   tag vs red {rig['rim_check_px']:.1f} px"
                     cv2.putText(frame, info, (10, frame.shape[0]-78),
                                 cv2.FONT_HERSHEY_SIMPLEX, .65, color, width, cv2.LINE_AA)
                 cv2.putText(frame, label, (10, frame.shape[0]-48),

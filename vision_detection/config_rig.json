@@ -24,7 +24,7 @@
     "rim_center_m": [-0.230, 0, 0.170], "max_offset_m": 0.044,
     "max_error_px": 2.0, "rate_window_s": 0.10
   },
-  "hoop": {"rim": true, "hsv_low": [170, 105, 60], "hsv_high": [8, 255, 255],
+  "hoop": {"enabled": true, "rim": true, "hsv_low": [170, 105, 60], "hsv_high": [8, 255, 255],
     "min_area": 350, "max_area": 35000, "min_circularity": 0.10,
     "roi": null, "offset_px": [0, 0], "rim_band_offset_fraction": 0.035,
     "min_white": 0.36, "min_white_value": 125, "gate_px": 85, "max_gap_s": 0.15, "alpha": 0.9, "beta": 0.4},

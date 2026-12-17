@@ -9,8 +9,15 @@ from backend.transport import DryRun
 
 class PIDTests(unittest.TestCase):
     def setUp(self):
-        cfg = load_config()
+        cfg = load_config("physical")
         self.pid = YawPID(cfg["pid"], cfg["yaw"])
+
+    def test_sim_rate_filter(self):
+        cfg = load_config("sim")
+        pid = YawPID(cfg["pid"], cfg["yaw"])
+        pid.step(4, 0, 0)
+        pid.step(4, 1, .1)
+        self.assertAlmostEqual(pid.d, -.008 / (.1 + .03))
 
     def test_variable_dt_ratelimit_and_antiwindup(self):
         p = self.pid

@@ -7,7 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from markers import MarkerDetector, RigLayout, transform
+from markers import MarkerDetector, RigLayout, tag_pose
 from vision import open_source, read_config, rig_config
 
 
@@ -16,21 +16,6 @@ COLORS = ((225, 207, 43), (147, 231, 92))
 AMBER = (72, 180, 255)
 WHITE = (247, 244, 238)
 DARK = (30, 24, 19)
-
-
-def tag_pose(square, corners, K, dist, max_error):
-    """Independent pose check without assuming the distance between mounts."""
-    ok, r, t = cv2.solvePnP(square, corners, K, dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
-    if not ok:
-        return None
-    r, t = cv2.solvePnPRefineLM(square, corners, K, dist, r, t)
-    R = cv2.Rodrigues(r)[0]
-    pixels = cv2.projectPoints(square, r, t, K, dist)[0].reshape(4, 2)
-    error = float(np.linalg.norm(pixels - corners) / 2)
-    if (not np.isfinite(error) or error > max_error or np.min(square @ R[2] + t[2, 0]) <= 0
-            or R[:, 2] @ t.ravel() >= 0):
-        return None
-    return transform(R, t.ravel())
 
 
 class RigCheck:

@@ -539,7 +539,7 @@ class Viewer:
                         if launcher["marker_camera_m"] is not None:
                             x, y, z = np.array(launcher["marker_camera_m"]) * 1000
                             imgui.text(f"Tag ({x:.1f}, {y:.1f}, {z:.1f}) mm   "
-                                       f"Fit {launcher['error_px']:.2f} px")
+                                       f"Fit {launcher['marker_error_px']:.2f} px")
             imgui.end()
             if self.show_vision_masks and self.vision_masks is not None:
                 self._gui_vision_masks(W - pw - 24, panel_height + 16, pw)

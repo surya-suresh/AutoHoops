@@ -85,6 +85,8 @@ def summary(rows):
         return round(float(np.sqrt(np.mean(np.square(values)))), 3) if values else None
 
     yaw = [r["launcher"]["yaw_deg"] - r["yaw"] for r in rows if r["launcher"]["yaw_deg"] is not None]
+    tag_yaw = [r["launcher"]["marker_yaw_deg"] - r["yaw"] for r in rows
+               if r["launcher"].get("marker_yaw_deg") is not None]
     rim = [r["rim_error"] for r in rows if r["rim_error"] is not None]
     vx = [r["vx_error"] for r in rows if r["vx_error"] is not None]
     rail = [r["rail_error_mm"] for r in rows if r["rail_error_mm"] is not None]
@@ -95,6 +97,7 @@ def summary(rows):
     rest = [r for r in rows if r["angle"] < 0.1 and not r["released"]]
     press = [r for r in rows if r["angle"] >= 3]
     return dict(frames=len(rows), yaw_seen=len(yaw), yaw_rms_deg=rms(yaw),
+                tag_yaw_seen=len(tag_yaw), tag_yaw_rms_deg=rms(tag_yaw),
                 three_tag_frames=sum(r["tags"] == "tracked" for r in rows), rail_rms_mm=rms(rail),
                 rim_seen=len(rim), rim_rms_px=rms(rim), rim_vx_rms_px_s=rms(vx),
                 cup_correct=sum(r["launcher"]["ball_in_cup"] == (r["phase"] in ("loaded", "pressing"))

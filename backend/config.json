@@ -16,7 +16,7 @@
   "communication": {"baud": 115200, "ack_timeout_ms": 80, "max_age_ms": 150},
   "logging": {"enabled": true, "directory": "output/vision/runs", "preview_fps": 30},
   "profiles": {
-    "sim": {},
+    "sim": {"pid": {"derivative_tau_s": 0.03}},
     "physical": {}
   }
 }
