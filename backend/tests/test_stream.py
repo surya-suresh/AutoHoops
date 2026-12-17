@@ -8,6 +8,15 @@ from backend.stream import LiveVision
 
 
 class StreamTests(unittest.TestCase):
+    def test_station_retries_transient_read_failure(self):
+        camera = Mock()
+        camera.read.side_effect = [(False, None), (True, 1), (False, None)]
+        camera.isOpened.side_effect = [True, False]
+        with LiveVision(camera, Mock(process=Mock(return_value=({}, None))), retry_reads=True) as stream:
+            self.assertEqual(stream.observations.take(2).image, 1)
+            self.assertIsNone(stream.observations.take(2))
+            self.assertIsNone(stream.error)
+
     def test_slow_vision_and_control_each_keep_only_newest_item(self):
         # Hold the first inference until every other frame is captured, then
         # hold the consumer until vision closes. This avoids sleep-based races.

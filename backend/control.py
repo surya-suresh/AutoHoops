@@ -67,7 +67,7 @@ class YawPID:
         self._velocity = self.d = self.command_rate = 0.
         self.restart_dwell()
 
-    def _track(self, preview, dt, integrate):
+    def _track(self, preview, dt, integrate, stationary):
         """Continuously follow a moving setpoint, including inside tolerance."""
         self.restart_dwell()
         if not dt:
@@ -78,7 +78,10 @@ class YawPID:
         tau = self.tracking["smoothing_s"]
         # Correct persistent bias only. Large errors during a reversal are
         # mostly servo delay and should not wind up the integrator.
-        if integrate and abs(self.error) < 2 * self.tolerance:
+        # A stationary hoop can leave a larger steady servo calibration bias.
+        # Wait for the launcher and command to slow before learning it.
+        slow = max(abs(self._velocity), abs(self.command_rate)) <= self.settle_rate
+        if integrate and (abs(self.error) < 2 * self.tolerance or (stationary and slow)):
             self.i = _clamp(self.i + self.ki * self.error * dt, self.i_limit)
         distance = _clamp(preview + self.p + self.i + self.d, self.limit) - self.command
         speed = -math.expm1(-dt / tau) * distance / dt
@@ -90,7 +93,7 @@ class YawPID:
         self.command = _clamp(self.command + self.command_rate * dt, self.limit)
         return self.command
 
-    def step(self, target, measured, t, *, integrate=True, preview=None):
+    def step(self, target, measured, t, *, integrate=True, preview=None, stationary=False):
         if not all(_finite(x) for x in (target, measured, t)) or abs(target) > self.limit:
             raise ValueError("Invalid yaw sample or unreachable target")
         self.error = target - measured
@@ -110,7 +113,7 @@ class YawPID:
         if preview is not None:
             if self.tracking is None or not _finite(preview) or abs(preview) > self.limit:
                 raise ValueError("Invalid tracking preview")
-            return self._track(preview, dt, integrate)
+            return self._track(preview, dt, integrate, stationary)
         self.command_rate = 0.
 
         # Even a tiny target change resets the Pico's settling clock. Hold the

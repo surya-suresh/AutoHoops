@@ -117,25 +117,27 @@ class CameraPidTests(unittest.TestCase):
             self.assertIsNotNone(self.loop.update(frame, t+.01))
             self.assertEqual(f.source, "rim")
             self.assertAlmostEqual(f.current, math.degrees(math.atan2(-offset, .23)))
-        self.assertIsNone(self.loop.update(self.cycle_frame(1.4, tag=False), 1.41))
+        held = self.loop.pulse
+        self.assertEqual(self.loop.update(self.cycle_frame(1.4, tag=False), 1.41), held)
         self.assertEqual(f.source, "missing")
-        with self.assertRaises(RuntimeError):
-            self.loop.check_time(1.53)
+        self.loop.check_time(1.53)
 
-    def test_reject_off_rail_rim_and_never_predict_launcher_yaw(self):
+    def test_reject_off_rail_rim_and_hold_launcher_command(self):
         self.acquire()
         frame = self.cycle_frame(1.16, tag=False)
         frame.state["hoop"]["measurement"]["y_px"] += 100
         self.loop.update(frame, 1.17)
         self.assertEqual(self.loop.follow.source, "cycle")
         self.assertIsNone(self.loop.update(frame, 1.18))  # duplicate timestamp
+        held = self.loop.pulse
         for i in range(3):
             t = 1.2 + i / 30
             frame = self.cycle_frame(t, tag=False)
             frame.state["launcher"]["status"] = "missing"
-            self.assertIsNone(self.loop.update(frame, t+.01))
-        with self.assertRaises(RuntimeError):
-            self.loop.check_time(1.32)
+            self.assertEqual(self.loop.update(frame, t+.01), held)
+        self.loop.check_time(1.32)
+        with self.assertRaisesRegex(RuntimeError, "No fresh camera frame"):
+            self.loop.check_time(1.43)
 
     def test_stationary_hoop_never_coasts(self):
         for i in range(60):
@@ -144,7 +146,9 @@ class CameraPidTests(unittest.TestCase):
             frame.state["rig"]["hoop_offset_m"] = .034
             self.loop.update(frame, t+.01, {0: "a", 1: "h"}.get(i))
             self.assertFalse(self.loop.follow.leading)
-        self.assertIsNone(self.loop.update(self.cycle_frame(2., tag=False), 2.01))
+        held = self.loop.pulse
+        self.assertEqual(self.loop.update(self.cycle_frame(2., tag=False), 2.01), held)
+        self.assertTrue(self.loop.interrupted)
 
     def test_start_after_long_idle_then_lose_first_fast_return(self):
         # The first return used to include a long stationary plateau in the fit.
@@ -165,7 +169,7 @@ class CameraPidTests(unittest.TestCase):
                 self.assertEqual(self.loop.pid.i, integral)
         self.assertEqual(self.loop.follow.source, "tag")
 
-    def test_ambiguous_motion_holds_only_with_live_yaw_and_expires(self):
+    def test_ambiguous_motion_holds_after_prediction_expires(self):
         for i in range(12):
             t = i/30
             f = self.cycle_frame(t, rim=False)
@@ -176,19 +180,19 @@ class CameraPidTests(unittest.TestCase):
             gap = self.cycle_frame(t, rim=False, tag=False)
             self.assertEqual(self.loop.update(gap, t+.01), pulse)
             self.assertEqual(self.loop.follow.source, "hold")
-        self.assertIsNone(self.loop.update(self.cycle_frame(.64, tag=False, rim=False), .65))
-        with self.assertRaisesRegex(RuntimeError, "Hoop unavailable"):
-            self.loop.check_time(.76)
+        self.assertEqual(self.loop.update(self.cycle_frame(.64, tag=False, rim=False), .65), pulse)
+        self.loop.check_time(.76)
 
-    def test_delayed_servo_input_predicts_but_cannot_command_during_yaw_gap(self):
+    def test_delayed_servo_input_predicts_but_cannot_steer_during_yaw_gap(self):
         self.loop.update(self.frame(0.), .01, "a")
         for i in range(1, 4):
             self.loop.update(self.frame(i/30), i/30+.01, "left" if i == 1 else None)
         integral = self.loop.pid.i
+        held = self.loop.pulse
         for t in (.133, .167, .2):
             frame = self.frame(t)
             frame.state["launcher"] = {}
-            self.assertIsNone(self.loop.update(frame, t+.01))
+            self.assertEqual(self.loop.update(frame, t+.01), held)
             self.assertIsNone(self.loop.measured)
             self.assertEqual(self.loop.pid.i, integral)
         self.assertGreater(self.loop.estimate, 1.)
@@ -197,9 +201,23 @@ class CameraPidTests(unittest.TestCase):
         self.assertEqual(self.loop.pid.i, integral)
         frame = self.frame(.26)
         frame.state["launcher"] = {}
-        self.assertIsNone(self.loop.update(frame, .27))
-        with self.assertRaisesRegex(RuntimeError, "Launcher yaw unavailable"):
-            self.loop.check_time(.39)
+        self.assertEqual(self.loop.update(frame, .27), held)
+        self.assertEqual(self.loop.reacquired, 0)
+        with self.assertRaisesRegex(RuntimeError, "No fresh camera frame"):
+            self.loop.check_time(.42)
+
+    def test_flickering_yaw_waits_indefinitely_for_consecutive_readings(self):
+        held = self.loop.update(self.frame(0.), .01, "a")
+        for i in range(1, 302):
+            frame = self.frame(i / 30)
+            if i % 3 == 1:
+                frame.state["launcher"] = {}
+            self.assertEqual(self.loop.update(frame, i / 30 + .01, "left"), held)
+            self.assertTrue(self.loop.interrupted)
+        for i in range(302, 305):
+            self.loop.update(self.frame(i / 30), i / 30 + .01)
+        self.assertFalse(self.loop.interrupted)
+        self.assertEqual(self.loop.target, 0.)
 
     def test_demo_cycles_with_dropouts_and_slew_limit(self):
         cycle = self.loop.follow.cycle
@@ -224,7 +242,9 @@ class CameraPidTests(unittest.TestCase):
             t = i/30
             self.loop.update(self.cycle_frame(t), t+.01, {0: "a", 1: "h"}.get(i))
         self.assertEqual(self.loop.target, self.loop.hoop)
-        self.assertIsNone(self.loop.update(self.cycle_frame(1.16, tag=False), 1.17))
+        held = self.loop.pulse
+        self.assertEqual(self.loop.update(self.cycle_frame(1.16, tag=False), 1.17), held)
+        self.assertTrue(self.loop.interrupted)
 
     def test_arming_manual_steps_and_live_switch(self):
         f = self.frame
@@ -246,14 +266,14 @@ class CameraPidTests(unittest.TestCase):
         run(f(.17, 5.), .18, "0")
         self.assertEqual(self.loop.target, 0.)
 
-    def test_tracking_loss_does_not_repeat_stale_pulse(self):
+    def test_tracking_loss_requires_fresh_frames_for_yaw_hold(self):
         for field in ("launcher", "rig"):
             control = YawLoop(load_config("physical"), self.mapping)
             control.update(self.frame(0), .01, "a")
-            control.update(self.frame(.03), .04, "h")
+            held = control.update(self.frame(.03), .04, "h")
             missing = self.frame(.06)
             missing.state[field] = {}
-            self.assertIsNone(control.update(missing, .07))
+            self.assertEqual(control.update(missing, .07), held)
             with self.assertRaises(RuntimeError):
                 control.update(self.frame(.21), .22)
 

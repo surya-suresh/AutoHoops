@@ -156,7 +156,11 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
     radius = BALL_R * np.diag(pose.K)[:2] / depth[:, None]
     circles = radius[:, None, :] * UNIT_CIRCLE
     edge = pose.project(LIP_EDGES.reshape(-1, 3) + pose.lever_offset, yaw).reshape(len(ANGLES), -1, 2)
-    points = np.vstack([(uv[:, None] + circles).reshape(-1, 2), edge.reshape(-1, 2)])
+    # Near the frame boundary the underside of the fully depressed lever
+    # can leave the image even though the cup and ball are completely visible.
+    # Compare the same lip samples at every angle, never padded pixels.
+    visible = ((edge >= 4) & (edge < np.array(frame.shape[1::-1]) - 4)).all(axis=(0, 2))
+    points = np.vstack([(uv[:, None] + circles).reshape(-1, 2), edge[:, visible].reshape(-1, 2)])
     x, y, w, h = cv2.boundingRect(points.astype(np.float32))
     x, y, w, h = x - 4, y - 4, w + 8, h + 8
     if x < 0 or y < 0 or x + w > frame.shape[1] or y + h > frame.shape[0]:
@@ -195,8 +199,8 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
     crop = cv2.GaussianBlur(frame[y:y+h, x:x+w].astype(np.float32), (5, 5), 1)
     dx, dy = cv2.Sobel(crop, -1, 1, 0), cv2.Sobel(crop, -1, 0, 1)
     magnitude = np.sqrt(np.sum(dx**2 + dy**2, axis=2))
-    gradients = sample(magnitude, edge)
     if loaded:
+        gradients = sample(magnitude, edge)
         scores = gradients.mean(axis=1)
         if preview:
             # The sharp red lip also fits part of the circle. Weight the
@@ -204,12 +208,49 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
             scores = np.minimum(gradients, 300.).mean(axis=1) * orange_fraction
     else:
         # The lower edge can be hidden by the housing at low camera angles.
-        top, bottom = np.split(gradients, 2, axis=1)
+        top_mask, bottom_mask = np.split(visible, 2)
+        if min(top_mask.mean(), bottom_mask.mean()) < 2 / 3:
+            return None, None, None
+        top, bottom = np.split(edge, 2, axis=1)
+        top = sample(magnitude, top[:, top_mask])
+        bottom = sample(magnitude, bottom[:, bottom_mask])
         scores = (2 * top.mean(axis=1) + bottom.mean(axis=1)) / 3
     best = int(scores.argmax())
     if scores[best] < lever.get('min_edge_score', 75) or np.ptp(scores) < lever.get('min_score_span', 20):
         return None, None, None
     return loaded, float(ANGLES[best]), pose.project(CUP + pose.lever_offset, yaw)[best].tolist()
+
+
+def rest_cup_evidence(hsv, pose, yaw, cup, orange_cfg, outline):
+    """Independent evidence for a parked cup. Never infer lever travel."""
+    ball = BALL[0] + pose.lever_offset
+    depth = (pose.R @ rotation([0, 0, 1], yaw) @ ball + pose.pivot)[2]
+    if depth <= 0:
+        return None
+    radius = BALL_R * pose.K[0, 0] / depth
+    if not 6 <= radius <= min(hsv.shape[:2]) / 4:
+        return None
+    center, lip = pose.project(np.array([ball, CUP[0] + pose.lever_offset]), yaw)
+    if outline is not None:
+        # Only the raw, current circular match from near_cup_ball qualifies.
+        # A general tracker detection (or a coasted prediction) is insufficient.
+        if np.linalg.norm(center - [outline.x, outline.y]) <= .75 * radius:
+            return True
+        return None
+    # Require visible red plastic and little orange across the whole seat.
+    # A missing outline by itself says nothing about whether the cup is empty.
+    x, y = np.rint(lip).astype(int)
+    r = int(np.ceil(radius * 1.2))
+    if x < r or y < r or x+r >= hsv.shape[1] or y+r >= hsv.shape[0]:
+        return None
+    patch = hsv[y-r:y+r+1, x-r:x+r+1]
+    if hsv_mask(patch, orange_cfg).mean() > .08 * 255:
+        return None
+    inner = round(.4 * radius)
+    red = hsv_mask(patch[r-inner:r+inner+1, r-inner:r+inner+1],
+                   {'hsv_low': cup.get('red_hsv_low', [165, 65, 45]),
+                    'hsv_high': cup.get('red_hsv_high', [7, 255, 255])})
+    return False if red.mean() >= .8 * 255 else None
 
 
 def near_cup_ball(frame, hsv, pose, yaw, orange_cfg):
@@ -223,15 +264,22 @@ def near_cup_ball(frame, hsv, pose, yaw, orange_cfg):
     if not 6 <= radius <= min(frame.shape[:2]) / 4:
         return None
     margin = int(np.ceil(2 * radius)) + 3
-    if (center < margin).any() or (center + margin >= frame.shape[1::-1]).any():
+    # The search box can cross the image edge even with a fully visible
+    # ball. Keep only candidates with all contrast and edge samples in view.
+    size = np.array(frame.shape[1::-1])
+    origin = np.rint(center).astype(int)
+    centers = origin + SEARCH_GRID * (radius / 14)
+    border = max(1.2 * radius + 1, radius + 4)
+    centers = centers[((centers >= border) & (centers < size - border)).all(axis=1)]
+    if not len(centers):
         return None
-    x, y = np.rint(center).astype(int) - margin
-    crop = np.s_[y:y+2*margin, x:x+2*margin]
+    x, y = np.maximum(origin - margin, 0)
+    crop = np.s_[y:origin[1]+margin, x:origin[0]+margin]
     patch = cv2.GaussianBlur(frame[crop].astype(np.float32), (5, 5), 1)
     dx, dy = cv2.Sobel(patch, -1, 1, 0), cv2.Sobel(patch, -1, 0, 1)
     mag = np.sqrt(np.sum(dx**2 + dy**2, axis=2))
     orange = hsv_mask(hsv[crop], orange_cfg)
-    centers = margin + SEARCH_GRID * (radius / 14)
+    centers -= [x, y]
     ring = radius * UNIT_CIRCLE
 
     def sample(image, scale):

@@ -49,7 +49,8 @@ class Latest:
 class LiveVision:
     """Single reader, one ordered tracker and a separate latest-state consumer."""
 
-    def __init__(self, camera, pipeline, shared=False, on_frame=None):
+    def __init__(self, camera, pipeline, shared=False, on_frame=None, *, retry_reads=False):
+        self.retry_reads = retry_reads
         self.camera, self.pipeline = camera, pipeline
         self.shared, self.on_frame = shared, on_frame
         self.raw, self.observations = Latest(), Latest()
@@ -79,6 +80,9 @@ class LiveVision:
                 ok, image = self.camera.read(timeout_s=.05) if self.shared else self.camera.read()
                 read = monotonic()
                 if not ok:
+                    if self.retry_reads and self.camera.isOpened():
+                        self.stop.wait(.02)
+                        continue
                     if self.shared and self.camera.isOpened():
                         continue
                     break

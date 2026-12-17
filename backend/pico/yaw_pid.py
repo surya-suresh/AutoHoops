@@ -60,16 +60,19 @@ class Output:
 
 def run(low, high, ramp_ms=32):
     import machine
+    serve(Output(machine, low, high, ramp_ms), "PID")
+
+
+def serve(output, banner):
     import select
     import sys
     import time
 
     poll = select.poll()
     poll.register(sys.stdin, select.POLLIN)
-    output = Output(machine, low, high, ramp_ms)
     last, now = time.ticks_ms(), 0
     try:
-        print("PID READY")
+        print(banner + " READY")
         while not output.stopped:
             events = poll.poll(3)
             if events and events[0][1] & (select.POLLERR | select.POLLHUP):
@@ -83,4 +86,4 @@ def run(low, high, ramp_ms=32):
                 print(pulse)
     finally:
         output.stop()
-    print("PID STOPPED")
+    print(banner + " STOPPED")

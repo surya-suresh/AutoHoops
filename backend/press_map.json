@@ -1,0 +1,10 @@
+{
+  "recording": "jog-20261216-222233-287616.csv",
+  "rest_us": 1495,
+  "preload_us": 2392,
+  "fire_us": 2500,
+  "speed_deg_s": 200,
+  "settle_ms": 120,
+  "fire_hold_ms": 80,
+  "max_hold_ms": 4200
+}

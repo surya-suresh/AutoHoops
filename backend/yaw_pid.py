@@ -74,15 +74,28 @@ class YawLoop:
         self.driven = driven
         self.estimate = None
         self.interrupted = False
+        self.required = cfg["yaw_tracking"]["reacquire_frames"]
+        self.waiting_yaw = False
+        self.reacquired = 0
         self.armed = self.tracking = self.predictive = False
         self.reference = None
         self.last_good = self.target = self.measured = self.hoop = self.pulse = None
         self.status = "Waiting for tags 6 and 7"
 
+    def expired(self, now):
+        return self.armed and now - self.last_good >= self.max_age
+
     def check_time(self, now):
-        if self.armed and now - self.last_good >= self.max_age:
-            reason = self.status if self.interrupted and self.follow.source != "hold" else "No fresh camera frame"
-            raise RuntimeError(f"{reason} for {self.max_age * 1000:.0f} ms. GP0 stopped.")
+        if self.expired(now):
+            raise RuntimeError(f"No fresh camera frame for {self.max_age * 1000:.0f} ms. GP0 stopped.")
+
+    def _hold(self, t, status):
+        """Only a fresh frame can refresh USB at the unchanged yaw command."""
+        self.interrupted = True
+        self.last_good = t
+        self.pid.hold(self.estimate, t)
+        self.status = status
+        return self.pulse
 
     def update(self, item, now, key=None):
         self.check_time(now)
@@ -94,26 +107,36 @@ class YawLoop:
         if (not 0 <= now - item.read_s < self.max_age
                 or (self.last_frame is not None and item.read_s <= self.last_frame)):
             self.measured = None
+            self.reacquired = 0
             self.interrupted = True
             self.status = "Stale camera frame"
             return None
         self.last_frame = item.read_s
-        if (launcher.get("status") != "tracked"
-                or type(self.measured) not in (float, int) or not math.isfinite(self.measured)):
+        valid = (launcher.get("status") == "tracked"
+                 and type(self.measured) in (float, int) and math.isfinite(self.measured))
+        if not valid:
             self.measured = None
-            self.estimate = self.filter.update(item.read_s, None)
-            self.interrupted = True
-            self.status = "Launcher yaw unavailable (tags 6 and 7)"
-            return None
-        if not self.low <= self.measured <= self.high:
+            self.reacquired = 0
+            self.waiting_yaw = self.armed
+        elif not self.low <= self.measured <= self.high:
             if self.armed:
                 raise RuntimeError(f"Yaw {self.measured:+.2f}° outside the recorded sweep "
                                    f"({self.low:+.2f}° to {self.high:+.2f}°). GP0 stopped.")
             self.status = "Outside the recorded sweep"
             return None
         self.estimate = self.filter.update(item.read_s, self.measured)
+        if not valid and not self.armed:
+            self.interrupted = True
+            self.status = "Launcher yaw unavailable (tags 6 and 7)"
+            return None
         aim = self.follow.update(state, item.read_s)
         self.hoop = self.follow.tag
+        if self.waiting_yaw:
+            self.reacquired += int(valid)
+            if self.reacquired < self.required:
+                return self._hold(item.read_s, f"Waiting for tags 6+7 {self.reacquired}/{self.required}")
+            self.waiting_yaw = False
+            self.reacquired = 0
         if not self.armed:
             self.status = "Ready     A to arm at current yaw"
             if key != "a":
@@ -140,14 +163,9 @@ class YawLoop:
                 if aim is None:
                     self.follow.source = "hold"
             if aim is None:
-                self.interrupted = True
-                self.pid.hold(self.estimate, item.read_s)
                 if self.follow.source == "hold":
-                    self.status = "Holding for prediction" if self.predictive else "Holding for hoop"
-                    self.last_good = item.read_s
-                    return self.pulse
-                self.status = "Hoop unavailable (tag 2)"
-                return None
+                    return self._hold(item.read_s, "Holding for prediction" if self.predictive else "Holding for hoop")
+                return self._hold(item.read_s, "Waiting for hoop tag 2")
             self.target = aim
         self.reference = self.target
         if self.tracking:
@@ -159,7 +177,10 @@ class YawLoop:
         # enters this branch or refreshes the independent yaw timeout.
         feedback = self.measured if self.pid.command is None else self.estimate
         integrate = not self.interrupted and (not self.tracking or self.follow.source != "cycle")
+        stationary = (self.tracking and self.follow.source == "tag"
+                      and self.follow.phase is None and self.follow.arrival is not None)
         command = self.pid.step(self.reference, feedback, item.read_s, integrate=integrate,
+                                stationary=stationary,
                                 preview=self.target if self.tracking else None)
         self.interrupted = False
         self.pulse = self.mapping.pulse(command)

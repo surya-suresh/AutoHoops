@@ -42,16 +42,33 @@ class RigTests(unittest.TestCase):
 
         cv2.circle(frame, (350, 350), 30, (30, 125, 245), -1)
         self.assertIsNone(observe(0.))
+        self.assertIsNone(s['rest_cup'])
         point = tuple(np.rint(pose.project(BALL, 0)[3]).astype(int))
         radius = round(BALL_R * pose.K[0, 0] / (pose.R[2] @ BALL[3] + pose.pivot[2]))
         cv2.circle(frame, point, radius, (0, 0, 245), -1)
         self.assertIsNone(observe(.03))
+        self.assertIs(s['rest_cup'], False)
         cv2.circle(frame, point, radius, (30, 125, 245), -1)
         cv2.line(frame, (point[0]-radius, point[1]), (point[0]+radius, point[1]), (0, 0, 0), 3)
         self.assertTrue(observe(.06)['observed'])
         self.assertTrue(s['ball_near_cup'])
+        self.assertIs(s['rest_cup'], True)
         self.assertIsNone(s['ball_in_cup'])
         self.assertIsNone(s['lever_deg'])
+
+    def test_visible_ball_with_search_box_beyond_bottom_edge(self):
+        from launcher import near_cup_ball
+        cfg = calibrated_fixture()
+        pose = RigPose(cfg)
+        radius = round(BALL_R * pose.K[0, 0] / (pose.R[2] @ BALL[3] + pose.pivot[2]))
+        for clearance, expected in ((1.65, True), (.35, False)):
+            pose.K[1, 2] += 720 - radius * clearance - pose.project(BALL, 0)[3, 1]
+            point = tuple(np.rint(pose.project(BALL, 0)[3]).astype(int))
+            frame = np.zeros((720, 1280, 3), np.uint8)
+            cv2.circle(frame, point, radius, (30, 125, 245), -1)
+            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+            match = near_cup_ball(frame, hsv, pose, 0., cfg['ball'])
+            self.assertEqual(match is not None, expected)
 
     def test_confirmed_seat_survives_flight_mask_miss(self):
         cfg = calibrated_fixture()
@@ -114,9 +131,9 @@ class RigTests(unittest.TestCase):
         pose = RigPose(cfg)
         frame = np.zeros((720, 1280, 3), np.uint8)
 
-        def measure():
-            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-            return read_lever(frame, hsv, pose, 0, cfg['ball'])
+        def measure(image=frame):
+            hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+            return read_lever(image, hsv, pose, 0, cfg['ball'])
 
         # An orange object outside the cup is insufficient evidence.
         cv2.circle(frame, (300, 400), 22, (30, 125, 245), -1)
@@ -129,6 +146,10 @@ class RigTests(unittest.TestCase):
             cv2.fillConvexPoly(frame, cv2.convexHull(np.rint(outline).astype(np.int32)),
                                (0, 0, 245))
             self.assertEqual(measure()[:2], (False, angle))
+            # At row 589 the lower edge at full travel is partially
+            # cropped, but the cup and most of both lip edges are visible.
+            self.assertEqual(measure(frame[:589])[:2], (False, angle))
+            self.assertEqual(measure(frame[:580]), (None, None, None))
             centre = np.rint(pose.project(BALL, 0)[angle]).astype(int)
             depth = pose.R[2] @ BALL[angle] + pose.pivot[2]
             radius = round(pose.K[0, 0] * BALL_R / depth)
@@ -142,6 +163,8 @@ class RigTests(unittest.TestCase):
             cv2.circle(frame, tuple(centre), radius, (30, 125, 245), -1)
             loaded, estimate, location = measure()
             self.assertEqual((loaded, estimate), (True, angle))
+            self.assertEqual(measure(frame[:580])[:2], (True, angle))
+            self.assertEqual(measure(frame[:560]), (None, None, None))
             np.testing.assert_allclose(location, cup)
 
     def test_uncalibrated_missing_and_rejected(self):

@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 from checkerboard import board_preview
 from detection import color_mask, detect
-from launcher import LauncherTracker, near_cup_ball
+from launcher import LauncherTracker, near_cup_ball, rest_cup_evidence
 from tracking import Tracker, HoopModel
 from shot import ShotEstimator
 
@@ -84,10 +84,12 @@ class VisionPipeline:
             if (frame is not None and marker.get('calibration_mode') == 'single_view'
                     and launcher['ball_in_cup'] is not False and launcher.get('marker_yaw_deg') is not None
                     and self.launcher.pose is not None):
-                match = near_cup_ball(frame, hsv, self.launcher.pose, launcher['marker_yaw_deg'],
-                                      marker.get('cup', {}).get('orange', cfg))
-                # Preview evidence alone must never change the controller's cup or lever flags.
+                cup = marker.get('cup', {})
+                orange = cup.get('orange', cfg)
+                match = near_cup_ball(frame, hsv, self.launcher.pose, launcher['marker_yaw_deg'], orange)
                 launcher['ball_near_cup'] = match is not None
+                launcher['rest_cup'] = rest_cup_evidence(hsv, self.launcher.pose,
+                                                        launcher['marker_yaw_deg'], cup, orange, match)
             if match is None and launcher['ball_in_cup'] is True:
                 match = self.launcher.seated_ball(launcher)
             if match is not None:
@@ -206,6 +208,12 @@ def draw(frame,state,*,show_diagnostics=True):
         cv2.circle(frame, p, 9, (0, 0, 0), thickness+2, cv2.LINE_AA)
         cv2.circle(frame, p, 9, color, thickness, cv2.LINE_AA)
         label = key if s['observed'] else f'{key} (coast)'
+        if key == 'ball' and s['observed'] and not show_diagnostics:
+            launcher = state.get('launcher') or {}
+            if launcher.get('rest_cup') is True:
+                label = 'cup outline'
+            elif launcher.get('ball_in_cup') is not True:
+                label = 'ball only'
         origin = (p[0]+12, p[1]+4)
         cv2.putText(frame, label, origin, cv2.FONT_HERSHEY_SIMPLEX, .55, (0, 0, 0), 3, cv2.LINE_AA)
         cv2.putText(frame, label, origin, cv2.FONT_HERSHEY_SIMPLEX, .55, color, 1, cv2.LINE_AA)

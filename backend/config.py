@@ -66,7 +66,8 @@ def validate(cfg):
     zeros = {"device", "kp", "ki", "kd", "integral_limit_deg", "derivative_tau_s", "cooldown_s"}
     zeros.update({"yaw_lead_s", "hoop_gap_s", "command_delay_s", "ramp_ms"})
     ints = {"device", "width", "height", "present_frames", "empty_frames", "preload_frames", "baud"}
-    ints.add("ramp_ms")
+    ints.update({"ramp_ms", "reacquire_frames", "unknown_allowance"})
+    zeros.add("unknown_allowance")
     for section, values in cfg.items():
         for key, val in values.items():
             if key in ("policy", "directory"):
@@ -80,11 +81,13 @@ def validate(cfg):
             if not ok:
                 raise ValueError(f"Invalid {section}.{key} = {val!r}")
     yaw, com = cfg["yaw"], cfg["communication"]
+    if cfg["ball"]["unknown_allowance"] > 5:
+        raise ValueError("Cup unknown allowance must be 0–5 frames")
     kf = cfg["yaw_filter"]
     if (kf["command_delay_s"] > .3 or not .005 <= kf["response_s"] <= 1
             or not .01 <= kf["measurement_deg"] <= 5 or not 1 <= kf["accel_deg_s2"] <= 100000):
         raise ValueError("Invalid yaw filter timing or noise")
-    if (yaw["limit_deg"] > MAX_YAW_DEG or yaw["tolerance_deg"] > yaw["limit_deg"]
+    if (yaw["limit_deg"] > MAX_YAW_DEG or max(yaw["tolerance_deg"], yaw["fire_tolerance_deg"]) > yaw["limit_deg"]
             or yaw["settle_ms"] < SETTLE_MS or com["max_age_ms"] > MAX_AGE_MS
             or cfg["fsm"]["arm_timeout_s"] * 1000 > ARM_LIMIT_MS
             or cfg["fsm"]["max_hold_s"] * 1000 > HOLD_LIMIT_MS):
@@ -92,6 +95,8 @@ def validate(cfg):
     if cfg["prediction"]["horizon_s"] > 1:
         raise ValueError("Prediction horizon must be at most 1 s")
     tracking = cfg["yaw_tracking"]
+    if not 2 <= tracking["reacquire_frames"] <= 10:
+        raise ValueError("Yaw recovery requires 2–10 consecutive readings")
     if tracking["smoothing_s"] > .5 or tracking["accel_deg_s2"] > 10000 or tracking["ramp_ms"] > 60:
         raise ValueError("Invalid yaw tracking smoothing, acceleration or ramp")
     if cfg["prediction"]["yaw_lead_s"] > .3 or cfg["prediction"]["hoop_gap_s"] > .3:

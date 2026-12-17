@@ -18,6 +18,23 @@ from backend.yaw_window import HeldKeys
 
 
 class PressTests(unittest.TestCase):
+    def test_reference_reports_the_blocking_condition(self):
+        tags = {"6": [], "7": []}
+        item = SimpleNamespace(read_s=1., state={"rig": {"corners_px": tags}})
+        feedback = cal.Feedback(axis="press")
+        for yaw, lever, ball, reason in [
+                (None, None, None, "yaw unresolved"),
+                (0., None, None, "Can't verify empty cup"),
+                (0., 0., True, "Remove the ball"),
+                (0., 3., False, "need 0-1 deg"),
+                (0., 1., False, "1/12")]:
+            feedback.observe(1., yaw, 1.01, lever, ball)
+            self.assertIn(reason, cal.reference_status(item, feedback, 1.01))
+            self.assertFalse(feedback.stable())
+        del tags["7"]
+        self.assertIn("Missing tag(s) 7", cal.reference_status(item, feedback, 1.01))
+        self.assertIn("fresh camera", cal.reference_status(item, feedback, 1.2))
+
     def test_held_keys_are_axis_specific_and_release_to_hold(self):
         keys = HeldKeys("press")
         keys.press("left")
