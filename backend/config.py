@@ -45,9 +45,28 @@ def load_config(profile="sim", path=None):
     return cfg
 
 
+def add_pid_options(parser):
+    for key, name in (("kp", "proportional"), ("ki", "integral"), ("kd", "derivative")):
+        parser.add_argument("--" + key, type=float, help=f"Override yaw {name} gain for this run")
+
+
+def apply_pid_options(cfg, args):
+    for key in ("kp", "ki", "kd"):
+        value = getattr(args, key)
+        if value is not None:
+            cfg["pid"][key] = value
+    validate(cfg)
+
+
+def pid_label(pid):
+    return f"Kp {pid['kp']:g}    Ki {pid['ki']:g}    Kd {pid['kd']:g}"
+
+
 def validate(cfg):
     zeros = {"device", "kp", "ki", "kd", "integral_limit_deg", "derivative_tau_s", "cooldown_s"}
+    zeros.update({"yaw_lead_s", "hoop_gap_s", "command_delay_s", "ramp_ms"})
     ints = {"device", "width", "height", "present_frames", "empty_frames", "preload_frames", "baud"}
+    ints.add("ramp_ms")
     for section, values in cfg.items():
         for key, val in values.items():
             if key in ("policy", "directory"):
@@ -61,6 +80,10 @@ def validate(cfg):
             if not ok:
                 raise ValueError(f"Invalid {section}.{key} = {val!r}")
     yaw, com = cfg["yaw"], cfg["communication"]
+    kf = cfg["yaw_filter"]
+    if (kf["command_delay_s"] > .3 or not .005 <= kf["response_s"] <= 1
+            or not .01 <= kf["measurement_deg"] <= 5 or not 1 <= kf["accel_deg_s2"] <= 100000):
+        raise ValueError("Invalid yaw filter timing or noise")
     if (yaw["limit_deg"] > MAX_YAW_DEG or yaw["tolerance_deg"] > yaw["limit_deg"]
             or yaw["settle_ms"] < SETTLE_MS or com["max_age_ms"] > MAX_AGE_MS
             or cfg["fsm"]["arm_timeout_s"] * 1000 > ARM_LIMIT_MS
@@ -68,6 +91,11 @@ def validate(cfg):
         raise ValueError("Host timing or travel exceeds the Pico limits")
     if cfg["prediction"]["horizon_s"] > 1:
         raise ValueError("Prediction horizon must be at most 1 s")
+    tracking = cfg["yaw_tracking"]
+    if tracking["smoothing_s"] > .5 or tracking["accel_deg_s2"] > 10000 or tracking["ramp_ms"] > 60:
+        raise ValueError("Invalid yaw tracking smoothing, acceleration or ramp")
+    if cfg["prediction"]["yaw_lead_s"] > .3 or cfg["prediction"]["hoop_gap_s"] > .3:
+        raise ValueError("Yaw lead and hoop gaps are limited to 300 ms")
     fsm = cfg["fsm"]
     if fsm["preload_timeout_s"] >= fsm["arm_timeout_s"]:
         raise ValueError("The preload timeout must fit inside the authorization period")
@@ -104,6 +132,9 @@ def make_policy(cfg, v, center_px=None, px_per_degree=None):
     from .host import CamPolicy, RailPolicy, PixelPolicy
     p = cfg["prediction"]
     name = p["policy"]
+    if name == "predict":
+        from .hoop_follow import PredictPolicy
+        return PredictPolicy(p)
     if name == "cam":
         return CamPolicy(p["horizon_s"], period_s=p["period_s"],
                          max_fit_error_m=p["max_fit_error_m"], max_spread_m=p["max_spread_m"])
@@ -117,5 +148,5 @@ def make_policy(cfg, v, center_px=None, px_per_degree=None):
         return PixelPolicy(center_px, px_per_degree, p["horizon_s"])
     module, sep, symbol = name.partition(":")
     if not sep:
-        raise ValueError("Select cam, rail, pixel or module:callable")
+        raise ValueError("Select predict, cam, rail, pixel or module:callable")
     return getattr(import_module(module), symbol)

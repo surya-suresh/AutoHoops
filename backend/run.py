@@ -6,7 +6,8 @@ from pathlib import Path
 from threading import Event, Thread
 import time
 
-from .config import load_config, make_policy, validate, vision_config, vision_module
+from .config import (add_pid_options, apply_pid_options, load_config, make_policy,
+                     pid_label, vision_config, vision_module)
 from .control import measured_yaw, preload_confirmed
 from .dashboard import dashboard
 from .session import RunLog, Session
@@ -27,7 +28,8 @@ def options(argv=None):
     p.add_argument("--log-dir", type=Path, help="Save config, frame log and summary below this folder")
     p.add_argument("--center-px", type=float)
     p.add_argument("--px-per-degree", type=float)
-    p.add_argument("--policy", help="cam (default), rail, pixel, or Python module:callable")
+    add_pid_options(p)
+    p.add_argument("--policy", help="predict (default), cam, rail, pixel, or Python module:callable")
     p.add_argument("--horizon-s", type=float, help="Command to rim crossing in seconds")
     p.add_argument("--arm-once", action="store_true", help="Mock only, request once on a confirmed ball")
     p.add_argument("--port", help="Physical Pico USB serial port, requires a calibrated live camera")
@@ -59,7 +61,7 @@ def configure(args):
         args.source = str(cfg["camera"]["device"])
     elif args.source.isdecimal():
         cfg["camera"]["device"] = int(args.source)
-    validate(cfg)
+    apply_pid_options(cfg, args)
     v = vision_config(cfg, sim, args.config)
     if args.port and v["launcher"].get("calibration_mode") == "single_view":
         raise ValueError("Single-view calibration is for preview only. Verify the yaw pivot before connecting a Pico.")
@@ -253,6 +255,8 @@ def main(argv=None):
     vision = vision_module()
     cfg, v = effective["control"], effective["vision"]
     policy = make_policy(cfg, v, args.center_px, args.px_per_degree)
+    print(f"Aim {cfg['prediction']['policy']}    +{cfg['prediction']['horizon_s']*1000:g} ms    "
+          + pid_label(cfg["pid"]))
     preview = cfg["logging"]["preview_fps"] if args.show or args.port else 0
     com = cfg["communication"]
     port = session = link = None

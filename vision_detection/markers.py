@@ -65,16 +65,35 @@ def mount(marker):
 
 
 class MarkerDetector:
-    def __init__(self, cfg):
+    def __init__(self, cfg, court_id=None):
         dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, cfg['dictionary']))
         params = cv2.aruco.DetectorParameters()
         params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
         self.detector = cv2.aruco.ArucoDetector(dictionary, params)
+        self.court_id = court_id
+        if court_id is not None:
+            # At large yaw the dark linkage can touch the court paper's edge.
+            # Try intermediate threshold windows on this same frame.
+            params.adaptiveThreshWinSizeMin = 17
+            params.adaptiveThreshWinSizeMax = 21
+            params.adaptiveThreshWinSizeStep = 2
+            self.court_retry = cv2.aruco.ArucoDetector(dictionary, params)
         self.min_side = cfg['min_side_px']
 
     def observations(self, frame):
         """Keep duplicate and undersized diagnostics separate from usable tags."""
-        corners, ids, _ = self.detector.detectMarkers(frame)
+        tags, rejected = self._decode(self.detector, frame)
+        key = self.court_id
+        if key is not None and key not in tags and key not in rejected:
+            extra, invalid = self._decode(self.court_retry, frame)
+            if key in extra:
+                tags[key] = extra[key]
+            elif key in invalid:
+                rejected[key] = invalid[key]
+        return tags, rejected
+
+    def _decode(self, detector, frame):
+        corners, ids, _ = detector.detectMarkers(frame)
         tags, rejected = {}, {}
         if ids is not None:
             for i, marker_id in enumerate(ids.ravel().tolist()):
@@ -96,6 +115,10 @@ class RigLayout:
     """Solve camera extrinsics, one yaw and one carriage offset from pixels."""
     def __init__(self, cfg):
         self.refs = cfg['references']
+        self.joint_limit = self.refs.get('max_joint_error_px', self.refs['max_error_px'])
+        for limit in (self.refs['max_error_px'], self.joint_limit):
+            if type(limit) not in (int, float) or not np.isfinite(limit) or limit <= 0:
+                raise ValueError('Rig reprojection limits must be positive finite pixel values')
         launcher = cfg['launcher']
         self.max_yaw = launcher['max_yaw_deg']
         self.camera = cfg['camera']
@@ -112,8 +135,9 @@ class RigLayout:
     def estimate(self, tags):
         result = dict(status='missing', corners_px={str(i): tags[i].tolist() for i in self.ids if i in tags},
                       T_camera_base=None, T_base_launcher=None, T_base_rim=None,
-                      rim_px=None,
-                      hoop_status='missing', launcher_status='missing',
+                      rim_px=None, T_camera_base_launcher=None, launcher_yaw_deg=None,
+                      max_error_px=self.refs['max_error_px'], max_joint_error_px=self.joint_limit,
+                      hoop_status='missing', launcher_status='missing', fit_rejection=None,
                       hoop_error_px=None, launcher_error_px=None, joint_error_px=None,
                       T_launcher_rim=None, hoop_offset_m=None, yaw_deg=None, error_px=None)
         if self.ids[0] not in tags:
@@ -124,8 +148,8 @@ class RigLayout:
                 min(K[0, 0], K[1, 1]) <= 0 or not np.isfinite(K).all() or not np.isfinite(dist).all()):
             result['status'] = 'uncalibrated'
             return result
-        # Each moving part must agree with the court independently. Only
-        # refine the shared camera pose when all three tags are consistent.
+        # Each actuator has one degree of freedom relative to the court.
+        # The joint fit diagnoses the full model without changing the rail.
         def fit(indices, role):
             pixels = np.vstack([tags[self.ids[i]] for i in indices])
             try:
@@ -137,9 +161,13 @@ class RigLayout:
             result['error_px'] = error
             if role:
                 result[role + '_error_px'] = error
-            if (error > self.refs['max_error_px'] or abs(yaw) > self.max_yaw
-                    or abs(offset) > self.refs['max_offset_m']):
-                return None
+            limit = self.joint_limit if role == 'joint' else self.refs['max_error_px']
+            for reason, value, bound in (('error_px', error, limit), ('yaw_deg', yaw, self.max_yaw),
+                                         ('offset_m', offset, self.refs['max_offset_m'])):
+                if abs(value) > bound:
+                    result['fit_rejection'] = dict(fit=role or 'court', reason=reason,
+                                                   value=value, limit=bound)
+                    return None
             return T, yaw, offset
 
         _, arm, board = self.ids
@@ -155,13 +183,15 @@ class RigLayout:
             result['hoop_status'] = 'tracked' if hoop else 'rejected'
         if arm in tags:
             result['launcher_status'] = 'tracked' if launcher else 'rejected'
+        if launcher:
+            # Keep the court/launcher solution for cup and lever tracking.
+            # Refining the shared pose below must never move the cup with the hoop.
+            result.update(T_camera_base_launcher=launcher[0].tolist(), launcher_yaw_deg=launcher[1])
         if hoop and launcher:
-            # Only authorize a relative pose if a single camera explains
-            # both pairs. A shifted paper mount can pass a pair in isolation.
+            # Only publish the modeled relative transform when both mounts
+            # agree. This check is independent of the two aiming signals.
             launcher = fit([0, 1, 2], 'joint')
-            if launcher:
-                hoop = launcher
-            else:
+            if launcher is None:
                 result['launcher_status'] = 'inconsistent'
         result['status'] = 'partial' if hoop or launcher else 'rejected'
         if hoop:

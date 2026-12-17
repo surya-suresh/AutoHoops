@@ -42,7 +42,7 @@ class BackendTests(unittest.TestCase):
 
     def authorize(self, host):
         self.assertFalse(host.arm())
-        for t in (0., .01, .02):
+        for t in (0., .005, .01, .015, .02):
             self.assertEqual(host.update(state(t), t), "idle")
         self.assertEqual(host.link.driver.samples, [])
         self.assertTrue(host.arm())

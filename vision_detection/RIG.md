@@ -161,12 +161,20 @@ level rim whose axes stay parallel to the base. If the paper rotates on
 its mount or the board tilts, update the mount geometry too.
 
 A calibrated camera can start at a different angle each session. The court
-tag anchors a fresh pose in each frame. The tracker checks court + backboard
-and court + launcher separately. When both pass, it refines one shared pose
-with all three tags. A fit above 2 px RMS or outside the motion bounds is
-rejected. If the joint fit fails, the independent hoop estimate stays
-available and the launcher-to-rim transform is withheld. The separate tag
-yaw measurement can still be available. Keep the webcam still during
+tag anchors a fresh pose in each frame. Tag 7 supplies the yaw relative to
+the centered orientation in the court frame. Tags 6 and 2 supply the
+signed rail displacement. Neither measurement uses the other moving part.
+The single-view cup projection uses the court pose and tag yaw. A calibrated
+launcher can refine the cup projection with the court and launcher pair.
+
+For the optional full transform the tracker also checks whether a single
+camera pose explains all three tags after allowing yaw and rail travel.
+The RMS pixel error measures how closely projected corners match detected
+corners in the current frame. The pair limit is `references.max_error_px`
+(2 px). The physical profile uses `references.max_joint_error_px` (3 px)
+for the combined model, and the simulator keeps 2 px. A rejected model
+withholds the modeled launcher-to-rim transform. The controller can use
+fresh tag yaw and rail travel even then. Keep the webcam still during
 a run so image velocities, ROIs and timing stay meaningful. Recheck the
 rim and cup overlays after moving it. The reference tag alone cannot
 measure a missing moving part.
@@ -233,6 +241,8 @@ with positive Z away from the camera.
 | --- | --- |
 | `rig.status` | `tracked` for a consistent three-tag fit, `partial` for a valid subset, `missing` without the court, `uncalibrated` without usable lens data or `rejected` when no attempted fit passes. Unobservable transforms are null. |
 | `rig.corners_px`, `rig.error_px` | Decoded black corners keyed by ID and RMS reprojection error of the last evaluated fit. |
+| `rig.fit_rejection` | Failed model check with the measured value and limit in pixels, degrees or metres. Null when no bound failed. |
+| `rig.T_camera_base_launcher`, `rig.launcher_yaw_deg` | Court and launcher pair solution before any three-tag refinement. Available independently of tag 2. |
 | `rig.hoop_status`, `rig.launcher_status` | Independent availability. An `inconsistent` launcher passed a pair check but disagreed in the combined fit. Inspect `hoop_error_px`, `launcher_error_px` and `joint_error_px` for each RMS residual. |
 | `rig.rim_px`, `rig.rim_check_px` | Tag-based rim center (amber cross) and distance to the current red rim observation in pixels. The distance is null if either input is unavailable. Setting `hoop.enabled` to false disables red tracking, pixel prediction and the red-based shot check. |
 | `rig.yaw_deg`, `rig.hoop_offset_m` | Rotation about +Z and signed rail displacement along +Y. The relative transform is inverse(`T_base_launcher`) × `T_base_rim`. |
@@ -242,8 +252,9 @@ with positive Z away from the camera.
 | `launcher.T_camera_marker`, `marker_camera_m`, `marker_error_px` | Direct pose, center in camera metres and RMS corner error of the launcher paper. These can remain valid when the yaw model fails. The cyan XYZ label uses camera axes (right, down, forward) in mm. |
 | `launcher.T_court_marker` | Launcher paper in the printed court tag's own axes from two independent tag poses. No backboard or pivot calibration is needed. |
 | `launcher.marker_yaw_deg`, `marker_yaw_rate_deg_s` | Tag angle and rate for PID feedback. Uses the court orientation and tag 7 corners with free translation. Requires both tags, calibrated intrinsics and a known zero orientation. Missing or rejected measurements clear the rate. |
+| `launcher.yaw_source` | `refined` uses the one-axis angle from tag corners. If that refinement fails, `heading` uses the relative tag orientation when both tag poses are valid and tilt error is within `launcher.max_heading_tilt_deg` (10°). |
 | `launcher.marker_heading_deg`, `marker_tilt_error_deg`, `marker_yaw_error_px` | Initial angle from relative orientation, residual tilt away from pure yaw and RMS corner error after fitting yaw. The reference is `yaw_reference_axes` if present or the nominal mount orientation. |
-| `launcher.pivot_camera_m`, `yaw_deg` | Modeled rotation center from the court or zero view and signed yaw of the geometry fit used for the cup. `error_px` is the RMS corner residual for that model. Older logs without `marker_yaw_deg` use this yaw for replay. |
+| `launcher.pivot_camera_m`, `yaw_deg` | Modeled rotation center and the angle used for the cup. With both tags present this is the tag angle. A fixed zero view can provide a display estimate without the floor tag. Older logs without `marker_yaw_deg` use this yaw for replay. |
 | `launcher.cup_px`, `ball_in_cup` | Projected cup center and occupancy. True means loaded, false means empty and null means uncertain. The separate `ball` track can follow a loose ball. |
 | `launcher.lever_deg`, `lever` | Estimated depression in one-degree steps from 0 to 7, and `rest`, `press`, `release` or `unknown`. A press starts at 3° and the first observed return to 1° or less reports release for one frame. |
 | `launcher.preload_observed`, `preload_exceeded` | The first requires a seated ball and a pressed lever within the 3–5° band. The second flags a lever above the band. The backend checks for overtravel before the final stroke. |

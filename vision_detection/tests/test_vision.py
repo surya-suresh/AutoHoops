@@ -5,13 +5,28 @@ from unittest.mock import Mock, patch
 import cv2,numpy as np
 from detection import detect, color_mask
 from tracking import Tracker,HoopModel
-from vision import VisionPipeline, main
+from vision import VisionPipeline, main, rig_config
 from synthetic import frame_at,scene
 from shot import ShotEstimator
 from calibrate import sample_hsv
 CFG=json.loads((Path(__file__).resolve().parents[1]/'config.json').read_text())
 
 class VisionTests(unittest.TestCase):
+    def test_tag_reanchors_rim_away_from_larger_red_object(self):
+        cfg = rig_config()
+        cfg['camera'].update(width=1280, height=720)
+        pipe = VisionPipeline(cfg)
+        pipe.launcher = Mock(rig={'rim_px': None})
+        pipe.launcher.update.return_value = None
+        frame = np.full((720, 1280, 3), 255, np.uint8)
+        cv2.circle(frame, (850, 600), 85, (0, 0, 255), -1)
+        cv2.circle(frame, (550, 190), 45, (0, 0, 255), -1)
+        self.assertAlmostEqual(pipe.process(frame, 0.)[0]['hoop']['x_px'], 850., delta=1.)
+        pipe.launcher.rig['rim_px'] = [550., 190.]
+        self.assertAlmostEqual(pipe.process(frame, .03)[0]['hoop']['x_px'], 550., delta=1.)
+        pipe.launcher.rig['rim_px'] = None
+        self.assertAlmostEqual(pipe.process(frame, .06)[0]['hoop']['x_px'], 550., delta=1.)
+
     def test_roi_matches_full_mask_at_frame_and_crop_boundaries(self):
         rng = np.random.default_rng(324)
         hsv = np.zeros((90, 140, 3), np.uint8)

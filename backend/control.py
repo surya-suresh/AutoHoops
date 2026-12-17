@@ -18,6 +18,17 @@ def measured_yaw(launcher):
     return launcher.get("marker_yaw_deg", launcher.get("yaw_deg"))
 
 
+def rig_observed(state):
+    """Use the current tag yaw and rail observations, even if the CAD fit fails."""
+    rig = state.get("rig") or {}
+    launcher = state.get("launcher") or {}
+    if "marker_yaw_deg" in launcher and "hoop_status" in rig:
+        return (rig.get("hoop_status") == "tracked" and launcher.get("status") == "tracked"
+                and _finite(launcher.get("marker_yaw_deg")))
+    # Legacy recordings have only a joint status and no separate measurements.
+    return rig.get("status") == "tracked"
+
+
 def preload_confirmed(launcher):
     """Require positive visual evidence both before and after a USB ticket wait."""
     angle = launcher.get("lever_deg")
@@ -28,7 +39,8 @@ def preload_confirmed(launcher):
 class YawPID:
     """Correct an absolute servo setpoint using timestamped camera feedback."""
 
-    def __init__(self, pid, yaw):
+    def __init__(self, pid, yaw, tracking=None):
+        self.tracking = tracking
         self.kp, self.ki, self.kd = pid["kp"], pid["ki"], pid["kd"]
         self.i_limit, self.tau = pid["integral_limit_deg"], pid["derivative_tau_s"]
         self.limit = min(yaw["limit_deg"], MAX_YAW_DEG)
@@ -40,6 +52,7 @@ class YawPID:
 
     def reset(self):
         self.p = self.i = self.d = self._velocity = 0.
+        self.command_rate = 0.
         self._last_t = self._measured = None
         self.command = self.error = None
         self.restart_dwell()
@@ -48,7 +61,36 @@ class YawPID:
         self._aligned_at = None
         self.settled = False
 
-    def step(self, target, measured, t):
+    def hold(self, measured, t):
+        """Keep the setpoint and integral, without banking slew time."""
+        self._last_t, self._measured = t, measured
+        self._velocity = self.d = self.command_rate = 0.
+        self.restart_dwell()
+
+    def _track(self, preview, dt, integrate):
+        """Continuously follow a moving setpoint, including inside tolerance."""
+        self.restart_dwell()
+        if not dt:
+            return self.command
+        # Do not catch up a skipped camera frame with a larger jump.
+        dt = min(dt, .04)
+        accel = self.tracking["accel_deg_s2"]
+        tau = self.tracking["smoothing_s"]
+        # Correct persistent bias only. Large errors during a reversal are
+        # mostly servo delay and should not wind up the integrator.
+        if integrate and abs(self.error) < 2 * self.tolerance:
+            self.i = _clamp(self.i + self.ki * self.error * dt, self.i_limit)
+        distance = _clamp(preview + self.p + self.i + self.d, self.limit) - self.command
+        speed = -math.expm1(-dt / tau) * distance / dt
+        # Reserve enough distance to brake into the next reversal.
+        half_step = .5 * accel * dt
+        brake = math.sqrt(2 * accel * abs(distance) + half_step**2) - half_step
+        wanted = _clamp(speed, min(self.rate, brake))
+        self.command_rate += _clamp(wanted - self.command_rate, accel * dt)
+        self.command = _clamp(self.command + self.command_rate * dt, self.limit)
+        return self.command
+
+    def step(self, target, measured, t, *, integrate=True, preview=None):
         if not all(_finite(x) for x in (target, measured, t)) or abs(target) > self.limit:
             raise ValueError("Invalid yaw sample or unreachable target")
         self.error = target - measured
@@ -65,6 +107,11 @@ class YawPID:
             self._velocity += (velocity - self._velocity) * dt / (self.tau + dt)
             self.d = -self.kd * self._velocity
         self._last_t, self._measured = t, measured
+        if preview is not None:
+            if self.tracking is None or not _finite(preview) or abs(preview) > self.limit:
+                raise ValueError("Invalid tracking preview")
+            return self._track(preview, dt, integrate)
+        self.command_rate = 0.
 
         # Even a tiny target change resets the Pico's settling clock. Hold the
         # last command in tolerance and keep testing the new measured error.
@@ -77,7 +124,7 @@ class YawPID:
                 self._aligned_at = t
         else:
             self._aligned_at = None
-            candidate = _clamp(self.i + self.ki * self.error * dt, self.i_limit)
+            candidate = _clamp(self.i + self.ki * self.error * dt, self.i_limit) if integrate else self.i
             requested = target + self.p + candidate + self.d
             step = _clamp(requested - self.command, self.rate * dt)
             self.command = _clamp(self.command + step, self.limit)
@@ -94,18 +141,21 @@ class GameController:
 
     def __init__(self, link, policy, cfg):
         self.link, self.policy = link, policy
-        self.pid = YawPID(cfg["pid"], cfg["yaw"])
+        self.pid = YawPID(cfg["pid"], cfg["yaw"], cfg["yaw_tracking"])
+        self.prediction = cfg["prediction"]
         self.fsm, self.ball = cfg["fsm"], cfg["ball"]
         self.max_age_ms = min(cfg["communication"]["max_age_ms"], MAX_AGE_MS)
         self.phase, self.fault = "idle", None
         self._now = self._last_t = None
         self.launches = 0
+        self.ball_loaded = False
         self._clear_cycle()
 
     def _clear_cycle(self):
-        self.game_state = "waiting_for_ball"
+        # Cancelling or resetting a fault clears authorization, not the ball.
+        self.game_state = "ball_in" if self.ball_loaded else "waiting_for_ball"
         self._healthy = self._window = False
-        self.target = self._last_present = None
+        self.target = self.preview = None
         self._present = self._empty = self.preload_count = 0
         self._armed_at = self._preload_at = self._hold_at = None
         self._pressed_at = self._released_at = self._launched_at = self._recovery_at = None
@@ -117,12 +167,17 @@ class GameController:
                     command_deg=self.pid.command, error_deg=self.pid.error,
                     settled=self.pid.settled, window_open=self._window, yaw_rate_deg_s=self.pid._velocity,
                     pid=dict(p=self.pid.p, i=self.pid.i, d=self.pid.d), launches=self.launches,
-                    preload_count=self.preload_count)
+                    pid_gains=dict(kp=self.pid.kp, ki=self.pid.ki, kd=self.pid.kd),
+                    policy=self.prediction["policy"], horizon_s=self.prediction["horizon_s"],
+                    preview_deg=self.preview,
+                    forecast_source=getattr(self.policy, "source", None) if self.target is not None else None,
+                    preload_count=self.preload_count, ball_loaded=self.ball_loaded,
+                    present_count=self._present, present_frames=self.ball["present_frames"])
 
     def request_launch(self):
         """Authorize at most one press. Never queue a request for the next ball."""
         if (self.game_state != "ball_in" or self.phase != "idle" or self.fault
-                or self._present < self.ball["present_frames"] or getattr(self.link, "faulted", False)
+                or not self._present or getattr(self.link, "faulted", False)
                 or self._armed_at is not None or not self._healthy or self.target is None):
             return False
         self._armed_at = self._now
@@ -165,10 +220,7 @@ class GameController:
             return
         self._healthy = self._window = False
         self._present = self._empty = 0
-        self.target = None
-        if not self.fault and (reason != "launcher_unknown" or self._last_present is None
-                               or (self._now - self._last_present) * 1000 > self.max_age_ms):
-            self.game_state = "waiting_for_ball"
+        self.target = self.preview = None
 
     def tick(self, now_s):
         """Expire stale observations and motion deadlines even without camera input."""
@@ -232,7 +284,7 @@ class GameController:
 
     def tracking_valid(self, state):
         """Use the same fresh observation gate at decision and USB send time."""
-        if (state.get("rig") or {}).get("status") != "tracked":
+        if not rig_observed(state):
             return False
         check = getattr(self.policy, "hoop_observed", None)
         if check is not None:
@@ -240,14 +292,18 @@ class GameController:
         return (state.get("hoop") or {}).get("observed") is True
 
     def _forecast(self, state, tracked):
-        self.target, self._window = None, False
-        if tracked:
+        self.target, self.preview, self._window = None, None, False
+        forecast = self.policy if tracked else getattr(self.policy, "coast", None)
+        if forecast is not None:
             try:
-                plan = self.policy(state)
+                plan = forecast(state)
                 if plan is not None:
                     yaw, window = plan
                     if _finite(yaw) and abs(yaw) <= self.pid.limit and type(window) is bool:
-                        self.target, self._window = yaw, window
+                        self.target, self._window = yaw, tracked and window
+                        preview = getattr(self.policy, "intercept", None)
+                        if _finite(preview):
+                            self.preview = _clamp(preview, self.pid.limit)
             except Exception:
                 self._lost("policy")
                 raise
@@ -261,7 +317,9 @@ class GameController:
         if launcher.get("preload_exceeded") is True:
             self._stop("preload_exceeded")
             return
-        if not tracked or not launcher["ball_in_cup"] or self.target is None:
+        coasting = (not tracked and self.preview is not None
+                    and self.game_state in ("loaded", "aiming", "ready"))
+        if (not tracked and not coasting) or not launcher["ball_in_cup"] or self.target is None:
             self._stop("cue_lost")
             return
         if self.game_state == "ball_in":
@@ -285,13 +343,16 @@ class GameController:
                 self._hold_at = self._now
             self.preload_count = self.preload_count + 1 if confirmed else 0
             if self.preload_count >= self.fsm["preload_frames"]:
-                self.game_state = "aiming"
+                self.game_state = "loaded"
             return
 
         if not confirmed:
             self._stop("preload_lost")
             return
-        self.pid.step(self.target, measured, self._last_t)
+        # Lead the servo during pursuit, then hold the command for both settle
+        # clocks. Only measured frames may accrue dwell or integral correction.
+        preview = self.preview if coasting or abs(self.target - measured) > self.pid.tolerance else None
+        self.pid.step(self.target, measured, self._last_t, preview=preview, integrate=tracked)
         if self.game_state == "ready" and self.pid.settled and self._window:
             self._send("PRESS", started)
         else:
@@ -310,6 +371,7 @@ class GameController:
             return
         self._empty = self._empty + 1 if launcher["ball_in_cup"] is False and t > self._pressed_at else 0
         if self._released_at is not None and self._empty >= self.ball["empty_frames"]:
+            self.ball_loaded = False
             self.game_state = "launched"
             self._launched_at, self._recovery_at = t, self._now
             self._pressed_at = None
@@ -365,10 +427,9 @@ class GameController:
         if self._armed_at is not None:
             self._aim(launcher, tracked, started)
         else:
-            self._present = self._present + 1 if present and resting else 0
-            self._empty = 0 if present else self._empty + 1
-            if self._present >= self.ball["present_frames"]:
-                self.game_state, self._last_present = "ball_in", t
-            elif self._empty >= self.ball["empty_frames"]:
-                self.game_state = "waiting_for_ball"
+            required = self.ball["present_frames"]
+            self._present = min(self._present + 1, required) if present and resting else 0
+            if self._present == required:
+                self.ball_loaded = True
+                self.game_state = "ball_in"
         return self.get_state()

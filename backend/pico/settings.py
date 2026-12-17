@@ -1,7 +1,7 @@
 """Two DS3218 180° positional servos. Measure both linkages before enabling PWM."""
 
-YAW_PIN = 2
-PRESS_PIN = 4
+YAW_PIN = 0
+PRESS_PIN = 1
 PWM_HZ = 50
 YAW_US = None    # pulse widths in microseconds at (-30 degrees, center, +30 degrees)
 PRESS_US = None  # pulse widths in microseconds at (rest, preload, full stroke)

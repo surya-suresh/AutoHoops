@@ -92,7 +92,7 @@ class GameTests(unittest.TestCase):
         return self.sample(**dict({"lever": "press", "preload": True, "angle": 4.}, **kwargs))
 
     def authorize(self, yaw=0):
-        for _ in range(3):
+        for _ in range(self.cfg["ball"]["present_frames"]):
             self.sample(yaw=yaw)
         self.assertTrue(self.host.request_launch())
         self.assertFalse(self.host.request_launch())
@@ -119,19 +119,29 @@ class GameTests(unittest.TestCase):
         for _ in range(3):
             self.sample(True, "press")
 
-    def test_unarmed_debounce_and_transient_unknown(self):
-        for ball in [None, True, True, None, True, True]:
+    def test_five_consecutive_frames_then_latched_until_shot(self):
+        for ball in [True] * 4 + [None] + [True] * 4 + [False] + [True] * 4:
             self.assertEqual(self.sample(ball)["game_state"], "waiting_for_ball")
             self.assertFalse(self.host.request_launch())
-        self.assertEqual(self.sample()["game_state"], "ball_in")
-        for ball in [None, False, False]:
-            self.assertEqual(self.sample(ball)["game_state"], "ball_in")
+        out = self.sample(tracked=False)
+        self.assertEqual((out["game_state"], out["present_count"]), ("ball_in", 5))
+        self.assertFalse(self.host.request_launch())
+        for ball in [None] * 10 + [False] * 10:
+            out = self.sample(ball)
+            self.assertEqual(out["game_state"], "ball_in")
+            self.assertTrue(out["ball_loaded"])
             self.assertFalse(self.host.request_launch())
-        self.assertEqual(self.sample(False)["game_state"], "waiting_for_ball")
+        self.sample()
+        self.frame += 10
+        self.assertEqual(self.host.tick(self.frame / 30)["game_state"], "ball_in")
+        self.assertFalse(self.host.request_launch())
+        self.sample()
+        self.assertTrue(self.host.request_launch())
+        self.assertEqual(self.host.cancel()["game_state"], "ball_in")
         self.assertFalse(self.link.driver.samples)
 
     def test_no_preload_without_healthy_current_frame(self):
-        for _ in range(3):
+        for _ in range(self.cfg["ball"]["present_frames"]):
             self.sample()
         self.assertTrue(self.host.request_launch())
         out = self.sample(tracked=False)
@@ -147,10 +157,10 @@ class GameTests(unittest.TestCase):
         self.assertEqual(self.held(preload=False)["preload_count"], 0)
         self.assertEqual(self.held()["preload_count"], 1)
         self.assertEqual(self.held()["preload_count"], 2)
-        self.assertEqual(self.held()["game_state"], "aiming")
+        self.assertEqual(self.held()["game_state"], "loaded")
         self.assertTrue(all(yaw == 3. for yaw, _ in self.link.driver.samples))
         self.assertEqual(self.link.game.target, 3.)
-        self.held(yaw=2.)
+        self.assertEqual(self.held(yaw=2.)["game_state"], "aiming")
         self.assertEqual(self.link.game.target, 2.)
 
     def test_press_alone_cannot_confirm_preload(self):
@@ -224,12 +234,13 @@ class GameTests(unittest.TestCase):
         for i in range(3):
             out = self.sample(False, tracked=False, release=event)
             self.assertEqual(out["launches"], int(i == 2))
+            self.assertEqual(out["ball_loaded"], i < 2)
         self.assertEqual(out["game_state"], "launched")
         self.assertFalse(self.host.request_launch())
         for _ in range(20):
             out = self.sample(release=event)
         self.assertEqual((out["game_state"], out["phase"], out["launches"]), ("ball_in", "idle", 1))
-        self.assertEqual(self.states, ["waiting_for_ball", "ball_in", "preloading", "aiming", "ready",
+        self.assertEqual(self.states, ["waiting_for_ball", "ball_in", "preloading", "loaded", "aiming", "ready",
                                        "release", "launched", "recovering", "waiting_for_ball", "ball_in"])
         self.assertIsNone(out["fault"])
         self.assertFalse(self.link.driver.enabled)
@@ -281,6 +292,7 @@ class GameTests(unittest.TestCase):
         self.assertIsNone(out["command_deg"])
         for _ in range(15):
             out = self.sample()
+            self.assertNotEqual(out["game_state"], "waiting_for_ball")
         self.assertEqual((out["game_state"], out["launches"]), ("ball_in", 0))
         self.assertFalse(out["authorized"])
         self.assertFalse(self.link.driver.enabled)
@@ -296,7 +308,8 @@ class GameTests(unittest.TestCase):
         self.assertEqual(out["game_state"], "fault")
         self.assertFalse(self.host.request_launch())
         self.assertTrue(self.host.reset_fault())
-        self.assertEqual(self.host.get_state()["game_state"], "waiting_for_ball")
+        self.assertEqual(self.host.get_state()["game_state"], "ball_in")
+        self.assertFalse(self.host.request_launch())
 
     def test_explicit_moving_response_requires_fresh_alignment(self):
         self.ready()

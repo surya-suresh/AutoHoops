@@ -27,6 +27,40 @@ def marker_frame(marker_id=7, duplicate=False):
 
 
 class RigTests(unittest.TestCase):
+    def test_preview_ball_is_independent_of_lever_and_ignores_spares(self):
+        cfg = calibrated_fixture()
+        cfg['launcher']['calibration_mode'] = 'single_view'
+        cfg['ball'].update(track_from_cup=False, min_area=10000)
+        pipeline = VisionPipeline(cfg)
+        pose = pipeline.launcher.pose
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        s = dict(ball_in_cup=None, marker_yaw_deg=0., lever_deg=None)
+
+        def observe(t):
+            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+            return pipeline._track_ball(hsv, s, t, frame)[0]
+
+        cv2.circle(frame, (350, 350), 30, (30, 125, 245), -1)
+        self.assertIsNone(observe(0.))
+        point = tuple(np.rint(pose.project(BALL, 0)[3]).astype(int))
+        radius = round(BALL_R * pose.K[0, 0] / (pose.R[2] @ BALL[3] + pose.pivot[2]))
+        cv2.circle(frame, point, radius, (0, 0, 245), -1)
+        self.assertIsNone(observe(.03))
+        cv2.circle(frame, point, radius, (30, 125, 245), -1)
+        cv2.line(frame, (point[0]-radius, point[1]), (point[0]+radius, point[1]), (0, 0, 0), 3)
+        self.assertTrue(observe(.06)['observed'])
+        self.assertTrue(s['ball_near_cup'])
+        self.assertIsNone(s['ball_in_cup'])
+        self.assertIsNone(s['lever_deg'])
+
+    def test_confirmed_seat_survives_flight_mask_miss(self):
+        cfg = calibrated_fixture()
+        cfg['ball']['track_from_cup'] = False
+        pipeline = VisionPipeline(cfg)
+        hsv = np.zeros((720, 1280, 3), np.uint8)
+        s = dict(ball_in_cup=True, yaw_deg=0., lever_deg=0.)
+        self.assertTrue(pipeline._track_ball(hsv, s, 0.)[0]['observed'])
+
     def test_simulator_calibration_is_separate_and_ignores_spares(self):
         pipeline = VisionPipeline(rig_config(simulated=True))
         self.assertIsNone(VisionPipeline(rig_config()).launcher.pose)

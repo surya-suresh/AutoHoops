@@ -1,0 +1,7 @@
+{
+  "tag_deg_at_1500_us": -0.653801,
+  "tag_deg_per_us": 0.085968,
+  "min_us": 1290,
+  "max_us": 1805,
+  "arrow_step_deg": 5.0
+}

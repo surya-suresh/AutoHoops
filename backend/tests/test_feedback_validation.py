@@ -62,7 +62,7 @@ class FeedbackValidation(unittest.TestCase):
                 for i in range(180):
                     frame = rig.frame(i)
                     out = game.update(frame, frame["t_s"])
-                    if i == 3:
+                    if i == game.ball["present_frames"] - 1:
                         self.assertTrue(game.request_launch())
                     if out["fault"] or (out["launches"] and out["game_state"] == "waiting_for_ball"):
                         break
@@ -88,7 +88,7 @@ class FeedbackValidation(unittest.TestCase):
                         aligned_at = rig.ms
                     out = game.update(frame, frame["t_s"])
                     self.assertIsNone(out["fault"])
-                    if i == 3:
+                    if i == game.ball["present_frames"] - 1:
                         self.assertTrue(game.request_launch())
                         self.assertFalse(game.request_launch())
                     if not states or states[-1] != out["game_state"]:
@@ -103,7 +103,7 @@ class FeedbackValidation(unittest.TestCase):
                         self.assertEqual(rig.link.driver.samples[-1][0], held)
                     if rig.release_yaw is None:
                         self.assertEqual(out["launches"], 0)
-                self.assertEqual(states, ["waiting_for_ball", "ball_in", "preloading", "aiming",
+                self.assertEqual(states, ["waiting_for_ball", "ball_in", "preloading", "loaded", "aiming",
                                           "ready", "release", "launched", "recovering", "waiting_for_ball"])
                 self.assertIsNotNone(rig.release_yaw)
                 self.assertAlmostEqual(rig.release_yaw, target, delta=1.)
@@ -122,7 +122,7 @@ class FeedbackValidation(unittest.TestCase):
             frame = rig.frame(i)
             frame["launcher"]["yaw_deg"] = 0.  # jammed axis despite changing PWM
             out = game.update(frame, frame["t_s"])
-            if i == 3:
+            if i == game.ball["present_frames"] - 1:
                 self.assertTrue(game.request_launch())
         self.assertTrue(any(yaw > 0 for yaw, _ in rig.link.driver.samples))
         self.assertEqual(max(depth for _, depth in rig.link.driver.samples), rig.link.game.preload_depth)
@@ -150,7 +150,7 @@ class FeedbackValidation(unittest.TestCase):
                             frame["t_s"] = previous
                     previous = frame["t_s"]
                     out = game.update(frame, rig.ms / 1000)
-                    if i == 3:
+                    if i == game.ball["present_frames"] - 1:
                         self.assertTrue(game.request_launch())
                     if interrupted:
                         self.assertIsNotNone(out["fault"])

@@ -120,6 +120,7 @@ BALL_R = 0.0125
 ANGLES = np.arange(8, dtype=float)
 CIRCLE = np.linspace(-np.pi, np.pi, 72, endpoint=False)
 UNIT_CIRCLE = np.column_stack((np.cos(CIRCLE), np.sin(CIRCLE)))
+SEARCH_GRID = np.mgrid[-8:9, -8:9].reshape(2, -1).T
 
 
 def top_z(x):
@@ -170,9 +171,15 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
     orange = hsv_mask(patch, cup.get('orange', ball_cfg))
     red = hsv_mask(patch, {'hsv_low': cup.get('red_hsv_low', [165, 65, 45]),
                            'hsv_high': cup.get('red_hsv_high', [7, 255, 255])})
+    preview = launcher_cfg.get('calibration_mode') == 'single_view'
     inside = uv[:, None] + cup.get('sample_radius_fraction', .65) * circles
     orange_fraction = sample(orange, inside).mean(axis=1) / 255
     red_fraction = sample(red, inside).mean(axis=1) / 255
+    if preview:
+        # A dark seam can cross an entire sample ring on the real ball.
+        inner = uv[:, None] + .4 * circles
+        orange_fraction = (orange_fraction + sample(orange, inner).mean(axis=1) / 255) / 2
+        red_fraction = (red_fraction + sample(red, inner).mean(axis=1) / 255) / 2
     if (orange_fraction.max() >= cup.get('loaded_min_orange', .45)
             and red_fraction[orange_fraction.argmax()] < cup.get('loaded_max_red', .45)):
         loaded = True
@@ -191,6 +198,10 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
     gradients = sample(magnitude, edge)
     if loaded:
         scores = gradients.mean(axis=1)
+        if preview:
+            # The sharp red lip also fits part of the circle. Weight the
+            # outline by the amount of orange it encloses.
+            scores = np.minimum(gradients, 300.).mean(axis=1) * orange_fraction
     else:
         # The lower edge can be hidden by the housing at low camera angles.
         top, bottom = np.split(gradients, 2, axis=1)
@@ -201,7 +212,49 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
     return loaded, float(ANGLES[best]), pose.project(CUP + pose.lever_offset, yaw)[best].tolist()
 
 
+def near_cup_ball(frame, hsv, pose, yaw, orange_cfg):
+    """Search only near the projected cup. A ball outline does not imply lever travel."""
+    ball = BALL + pose.lever_offset
+    center = pose.project(ball, yaw).mean(axis=0)
+    z = (pose.R @ rotation([0, 0, 1], yaw) @ ball.mean(axis=0) + pose.pivot)[2]
+    if z <= 0:
+        return None
+    radius = BALL_R * pose.K[0, 0] / z
+    if not 6 <= radius <= min(frame.shape[:2]) / 4:
+        return None
+    margin = int(np.ceil(2 * radius)) + 3
+    if (center < margin).any() or (center + margin >= frame.shape[1::-1]).any():
+        return None
+    x, y = np.rint(center).astype(int) - margin
+    crop = np.s_[y:y+2*margin, x:x+2*margin]
+    patch = cv2.GaussianBlur(frame[crop].astype(np.float32), (5, 5), 1)
+    dx, dy = cv2.Sobel(patch, -1, 1, 0), cv2.Sobel(patch, -1, 0, 1)
+    mag = np.sqrt(np.sum(dx**2 + dy**2, axis=2))
+    orange = hsv_mask(hsv[crop], orange_cfg)
+    centers = margin + SEARCH_GRID * (radius / 14)
+    ring = radius * UNIT_CIRCLE
+
+    def sample(image, scale):
+        q = centers[:, None] + ring * scale
+        return cv2.remap(image, q.astype(np.float32), None, cv2.INTER_LINEAR).mean(axis=1)
+
+    # Seams split the orange contour. Check two rings inside the expected
+    # ball, contrast against its surroundings and a circular outer edge.
+    inside = (sample(orange, .4) + sample(orange, .7)) / 510
+    contrast = inside - sample(orange, 1.2) / 255
+    strength = sample(np.minimum(mag, 300.), 1.)
+    scores = np.where((inside >= .45) & (contrast >= .25), strength * (1 + contrast), 0.)
+    best = scores.argmax()
+    if scores[best] == 0 or strength[best] < 90:
+        return None
+    cx, cy = centers[best] + [x, y]
+    return Detection(float(cx), float(cy), float(radius), float(np.pi * radius**2), 1.)
+
+
 def _validate_thresholds(marker):
+    tilt = marker.get('max_heading_tilt_deg', 10.)
+    if type(tilt) not in (int, float) or not 0 <= tilt < 90:
+        raise ValueError('Invalid launcher.max_heading_tilt_deg')
     cup = marker.get('cup', {})
     if not (0 < cup.get('sample_radius_fraction', .65) <= 1
             and 0 <= cup.get('empty_max_orange', .23) < cup.get('loaded_min_orange', .45) <= 1
@@ -237,7 +290,7 @@ class LauncherTracker:
         self.cfg = cfg
         marker = cfg['launcher']
         _validate_thresholds(marker)
-        self.detector = MarkerDetector(marker)
+        self.detector = MarkerDetector(marker, cfg.get('references', {}).get('court', {}).get('id'))
         self.paper = square(marker['size_m'])
         self.K = np.asarray(cfg['camera'].get('matrix', []), float)
         self.dist = np.asarray(cfg['camera'].get('distortion', []), float).ravel()
@@ -288,7 +341,7 @@ class LauncherTracker:
         return 'press' if self.pressed else 'rest'
 
     def _observe_marker(self, state, tags):
-        """Measure the paper itself, independent of the pivot, backboard and yaw."""
+        """Measure launcher orientation relative to the floor, allowing free translation."""
         cfg = self.cfg['launcher']
         q = tags[cfg['id']]
         state.update(status='uncalibrated', corners_px=q.tolist())
@@ -316,8 +369,18 @@ class LauncherTracker:
                     yaw, rms = fit_marker_yaw(self.paper, q, self.K, self.dist, camera_rotation,
                                               self.yaw_reference, heading, marker[:3, 3])
                     state['marker_yaw_error_px'] = rms
-                    if rms is not None and rms <= cfg['max_error_px'] and abs(yaw) <= cfg['max_yaw_deg']:
-                        state['marker_yaw_deg'] = yaw
+                    # Prefer the low-noise one-axis estimate. Small changes
+                    # in paper tilt can spoil its corner residual while both
+                    # individual tag orientations are still well measured.
+                    if rms is not None and rms <= cfg['max_error_px']:
+                        source = 'refined'
+                    elif tilt <= cfg.get('max_heading_tilt_deg', 10.):
+                        yaw, source = heading, 'heading'
+                    else:
+                        return
+                    if abs(yaw) <= cfg['max_yaw_deg']:
+                        state.update(marker_yaw_deg=yaw, yaw_source=source)
+                        return court @ np.linalg.inv(self.layout.floor)
         except (cv2.error, np.linalg.LinAlgError):
             # A direct pose can fail at grazing angles. Keep the measured corners.
             return
@@ -325,7 +388,7 @@ class LauncherTracker:
     def update(self, frame, hsv, t):
         cfg = self.cfg['launcher']
         state = dict(status='missing', marker_id=cfg['id'], corners_px=None,
-                     marker_yaw_deg=None, marker_yaw_error_px=None,
+                     marker_yaw_deg=None, marker_yaw_error_px=None, yaw_source=None,
                      marker_heading_deg=None, marker_tilt_error_deg=None,
                      T_camera_marker=None, T_court_marker=None, marker_error_px=None,
                      marker_camera_m=None, pivot_camera_m=None, yaw_deg=None,
@@ -334,17 +397,22 @@ class LauncherTracker:
         self.rig = self.layout.estimate(tags) if self.layout else None
         self.pose = self.zero_pose
         q = tags.get(cfg['id'])
-        if q is not None:
-            self._observe_marker(state, tags)
-        if self.rig and self.rig['T_base_launcher'] is not None:
-            self.pose = RigPose(self.cfg, self.rig['T_camera_base'])
-        elif self.rig and self.rig['launcher_status'] in ('inconsistent', 'rejected'):
+        court_pose = self._observe_marker(state, tags) if q is not None else None
+        if court_pose is not None:
+            # A calibrated pair can refine the cup projection. A bad mount
+            # fit must not veto the tag heading or couple the cup to the hoop.
+            pair = self.rig['T_camera_base_launcher']
+            if pair is not None and cfg.get('calibration_mode') != 'single_view':
+                court_pose = pair
+            self.pose = RigPose(self.cfg, court_pose)
+        elif q is not None and self.layout and self.layout.ids[0] in tags:
+            # Never substitute a stored zero for a failed current measurement.
             self.pose = None
             state['status'] = 'rejected'
         if q is not None and self.pose is not None:
-            if self.rig and self.rig['yaw_deg'] is not None:
-                yaw = self.rig['yaw_deg']
-                error = float(np.linalg.norm(q - self.pose.project(self.pose.corners, yaw)) / 2)
+            if court_pose is not None:
+                yaw = state['marker_yaw_deg']
+                error = state['marker_yaw_error_px'] if state['yaw_source'] == 'refined' else state['marker_error_px']
             else:
                 yaw, error = self.pose.fit(q)
             state.update(status='rejected', error_px=error)

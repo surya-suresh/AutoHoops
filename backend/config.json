@@ -3,20 +3,24 @@
   "pid": {"kp": 0.28, "ki": 0.65, "kd": 0.008, "integral_limit_deg": 3.0, "derivative_tau_s": 0.06},
   "yaw": {"limit_deg": 30, "rate_deg_s": 120, "tolerance_deg": 0.7, "settle_ms": 80,
           "max_settle_rate_deg_s": 4.0},
-  "ball": {"present_frames": 3, "empty_frames": 3},
+  "yaw_filter": {"command_delay_s": 0.067, "response_s": 0.055,
+                 "measurement_deg": 0.35, "accel_deg_s2": 1200},
+  "yaw_tracking": {"smoothing_s": 0.060, "accel_deg_s2": 950, "ramp_ms": 32},
+  "ball": {"present_frames": 5, "empty_frames": 3},
   "fsm": {
     "preload_frames": 3, "preload_timeout_s": 0.8, "max_hold_s": 4.2,
     "arm_timeout_s": 4.8, "launch_timeout_s": 0.9,
     "cooldown_s": 0.2, "recovery_timeout_s": 1.2
   },
   "prediction": {
-    "policy": "cam", "horizon_s": 0.466, "period_s": 2.831,
+    "policy": "predict", "horizon_s": 0.466, "period_s": 2.831,
+    "yaw_lead_s": 0.21, "hoop_gap_s": 0.25,
     "max_fit_error_m": 0.004, "max_spread_m": 0.008, "fit_sinusoid": false
   },
   "communication": {"baud": 115200, "ack_timeout_ms": 80, "max_age_ms": 150},
   "logging": {"enabled": true, "directory": "output/vision/runs", "preview_fps": 30},
   "profiles": {
     "sim": {"pid": {"derivative_tau_s": 0.03}},
-    "physical": {}
+    "physical": {"prediction": {"period_s": 2.93}}
   }
 }

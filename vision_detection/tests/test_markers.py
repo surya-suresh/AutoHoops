@@ -152,7 +152,7 @@ class ReferenceTests(unittest.TestCase):
             self.assertIsNone(obs['T_camera_marker'])
             self.assertIsNone(obs['marker_error_px'])
 
-    def test_inconsistent_joint_fit_keeps_only_independent_hoop(self):
+    def test_joint_tolerance_is_separate_from_pair_and_motion_limits(self):
         tags = self.project()
         fit = self.layout._fit
 
@@ -164,10 +164,60 @@ class ReferenceTests(unittest.TestCase):
             rig = self.layout.estimate(tags)
         self.assertEqual(rig['status'], 'partial')
         self.assertEqual(rig['launcher_status'], 'inconsistent')
+        self.assertEqual(rig['fit_rejection'], dict(fit='joint', reason='error_px', value=3., limit=2.))
         self.assertEqual(rig['joint_error_px'], 3.)
+        self.assertAlmostEqual(rig['launcher_yaw_deg'], 18.)
+        self.assertIsNotNone(rig['T_camera_base_launcher'])
         self.assertAlmostEqual(rig['hoop_offset_m'], -.035)
         self.assertIsNone(rig['T_base_launcher'])
         self.assertIsNone(rig['T_launcher_rim'])
+
+        self.cfg['references']['max_joint_error_px'] = rig_config()['references']['max_joint_error_px']
+        physical = RigLayout(self.cfg)
+        with patch.object(physical, '_fit', side_effect=disagree):
+            accepted = physical.estimate(tags)
+        self.assertEqual(accepted['status'], 'tracked')
+        self.assertEqual(accepted['max_joint_error_px'], 3.)
+        self.assertEqual(accepted['max_error_px'], 2.)
+        self.assertIsNone(accepted['fit_rejection'])
+        refused = physical.estimate(self.project(yaw=39))
+        self.assertEqual(refused['fit_rejection']['reason'], 'yaw_deg')
+        self.assertIsNone(refused['T_launcher_rim'])
+        self.cfg['references']['max_joint_error_px'] = float('nan')
+        with self.assertRaises(ValueError):
+            RigLayout(self.cfg)
+
+    def test_hoop_motion_and_dropout_cannot_move_a_seated_ball(self):
+        pose = RigPose(self.cfg, transform(self.R, self.t))
+        point = tuple(np.rint(pose.project(BALL, 0.)[0]).astype(int))
+        radius = round(BALL_R * pose.K[0, 0] / (self.R[2] @ BALL[0] + self.t[2]))
+        image = np.zeros((720, 1280, 3), np.uint8)
+        cv2.circle(image, point, radius, (30, 125, 245), -1)
+        for preview in (False, True):
+            if preview:
+                self.cfg['launcher']['calibration_mode'] = 'single_view'
+                self.cfg['ball']['track_from_cup'] = False
+            pipeline = VisionPipeline(self.cfg)
+            positions, statuses = [], []
+            with patch.object(pipeline.launcher.detector, 'detect') as detect:
+                for i, offset in enumerate([-.035, .035, 0., .02, -.035]):
+                    tags = self.project(0., offset)
+                    if i == 1:
+                        tags[2] += [0., 2.]  # plausible mount error biases a joint refinement
+                    elif i == 2:
+                        tags[2][0] += 50.
+                    elif i == 3:
+                        del tags[2]
+                    detect.return_value = tags
+                    state = pipeline.process(image, i / 30)[0]
+                    statuses.append(state['rig']['status'])
+                    arm, ball = state['launcher'], state['ball']
+                    self.assertIs(arm['ball_in_cup'], True)
+                    self.assertEqual(arm['lever'], 'rest')
+                    self.assertTrue(ball['observed'])
+                    positions.append([*arm['cup_px'], ball['x_px'], ball['y_px']])
+            self.assertEqual(statuses, ['tracked', 'tracked', 'partial', 'partial', 'tracked'])
+            np.testing.assert_allclose(np.ptp(positions, axis=0), 0., atol=1e-6)
 
     def test_independent_yaw_ignores_translation_and_absent_board(self):
         pipeline = VisionPipeline(self.cfg)
@@ -186,6 +236,8 @@ class ReferenceTests(unittest.TestCase):
                 detect.return_value = tags
                 state = pipeline.process(image, i / 30)[0]
                 self.assertNotEqual(state['rig']['status'], 'tracked')
+                self.assertEqual(state['launcher']['status'], 'tracked')
+                self.assertAlmostEqual(state['launcher']['yaw_deg'], yaw, places=4)
                 self.assertAlmostEqual(state['launcher']['marker_yaw_deg'], yaw, places=4)
             self.assertAlmostEqual(state['launcher']['marker_yaw_rate_deg_s'], 30., places=3)
             del tags[6]
@@ -193,6 +245,40 @@ class ReferenceTests(unittest.TestCase):
             self.assertIsNotNone(obs['marker_camera_m'])
             self.assertIsNone(obs['marker_yaw_deg'])
             self.assertIsNone(obs['marker_yaw_rate_deg_s'])
+
+    def test_tag_orientation_survives_a_poor_one_axis_refinement(self):
+        pipeline = VisionPipeline(self.cfg)
+        image = np.zeros((720, 1280, 3), np.uint8)
+        with patch.object(pipeline.launcher.detector, 'detect', return_value=self.project(12.)), \
+                patch('launcher.fit_marker_yaw', return_value=(7., 4.5)):
+            arm = pipeline.process(image, 0.)[0]['launcher']
+            self.assertEqual(arm['yaw_source'], 'heading')
+            self.assertAlmostEqual(arm['yaw_deg'], 12., places=4)
+            with patch('launcher.marker_heading', return_value=(12., 80.)):
+                arm = pipeline.process(image, .03)[0]['launcher']
+                self.assertIsNone(arm['marker_yaw_deg'])
+                self.assertIsNone(arm['yaw_deg'])
+
+    def test_preview_ignores_an_incorrect_marker_radius_for_yaw_and_rail(self):
+        self.cfg['launcher'].update(calibration_mode='single_view', center_m=[.115, .02, .14])
+        pipeline = VisionPipeline(self.cfg)
+        image = np.zeros((720, 1280, 3), np.uint8)
+        with patch.object(pipeline.launcher.detector, 'detect') as detect:
+            for i, yaw in enumerate((0., 16., -12.)):
+                detect.return_value = self.project(yaw=yaw)
+                state = pipeline.process(image, i / 30)[0]
+                self.assertEqual(state['rig']['status'], 'partial')
+                self.assertAlmostEqual(state['rig']['hoop_offset_m'], -.035, places=5)
+                self.assertIsNone(state['rig']['T_launcher_rim'])
+                arm = state['launcher']
+                self.assertEqual(arm['status'], 'tracked')
+                self.assertAlmostEqual(arm['yaw_deg'], yaw, places=4)
+                self.assertEqual(arm['yaw_deg'], arm['marker_yaw_deg'])
+                self.assertIsNone(arm['ball_in_cup'])
+            del detect.return_value[6]
+            arm = pipeline.process(image, .1)[0]['launcher']
+            self.assertIsNone(arm['yaw_deg'])
+            self.assertIsNone(arm['cup_px'])
 
     def test_centered_preview_fits_mount_and_seat_without_changing_lens_file(self):
         image = np.zeros((720, 1280, 3), np.uint8)
@@ -230,3 +316,20 @@ class ReferenceTests(unittest.TestCase):
             image[50:170, left:left+120] = cv2.aruco.generateImageMarker(dictionary, key, 120)
         tags = MarkerDetector(self.cfg['launcher']).detect(image)
         self.assertEqual(set(tags), {7, 9})
+        detector = MarkerDetector(self.cfg['launcher'], court_id=8)
+        with patch.object(detector, '_decode', wraps=detector._decode) as decode:
+            tags, rejected = detector.observations(image)
+            self.assertEqual(decode.call_count, 1)
+            self.assertEqual(rejected[8], 'duplicate')
+            self.assertEqual(set(tags), {7, 9})
+
+    def test_court_retry_only_recovers_missing_reference_from_current_frame(self):
+        detector = MarkerDetector(self.cfg['launcher'], court_id=6)
+        image = np.full((220, 420), 255, np.uint8)
+        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        for left, key in [(40, 6), (200, 2)]:
+            image[50:170, left:left+120] = cv2.aruco.generateImageMarker(dictionary, key, 120)
+        with patch.object(detector, 'detector') as first:
+            first.detectMarkers.return_value = ([], None, [])
+            self.assertEqual(set(detector.detect(image)), {6})
+            self.assertEqual(detector.detect(np.zeros_like(image)), {})

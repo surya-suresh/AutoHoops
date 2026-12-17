@@ -107,7 +107,8 @@ def check(moving=False, offset_mm=15, *, profile=None, phase_s=0., video=None, r
             elif pico.phase in ("returning", "parking", "idle"):
                 drive.unload()  # only reverses if the cam has not yet tripped
             finished = cancelled or (game["launches"] and sim.shot.last_result)
-            if game["fault"] or (finished and game["game_state"] == "waiting_for_ball"
+            end_state = "ball_in" if cancelled else "waiting_for_ball"
+            if game["fault"] or (finished and game["game_state"] == end_state
                                  and game["phase"] == "idle"):
                 break
         result = dict(session.summary(), attempts=sim.shot.attempts, baskets=sim.shot.makes,
@@ -116,7 +117,7 @@ def check(moving=False, offset_mm=15, *, profile=None, phase_s=0., video=None, r
                       initial_yaw_error_deg=initial_yaw_error, peak_servo_delta_deg=max_yaw_error,
                       peak_depth_delta=max_depth_error)
         print(result)
-        expected_states = {"waiting_for_ball", "ball_in", "preloading", "aiming", "recovering"}
+        expected_states = {"waiting_for_ball", "ball_in", "preloading", "loaded", "aiming", "recovering"}
         expected_phases = {"idle", "preloading", "tracking", "returning", "parking"}
         expected_shots = 0 if cancel_at else 1
         if not cancel_at:
@@ -128,7 +129,7 @@ def check(moving=False, offset_mm=15, *, profile=None, phase_s=0., video=None, r
                 or not expected_phases.issubset(phases) or any(n != expected_shots for n in counts)
                 or preload_frames < cfg["fsm"]["preload_frames"]
                 or launcher["ball_in_cup"] is not cancelled or launcher["lever"] != "rest"
-                or game["game_state"] != "waiting_for_ball" or link.driver.enabled
+                or game["game_state"] != end_state or game["ball_loaded"] != cancelled or link.driver.enabled
                 or drive.state.phase != "parked" or link.game.phase != "idle" or link.game.depth != 0
                 or initial_yaw_error is None or initial_yaw_error > cfg["yaw"]["tolerance_deg"]
                 or max_yaw_error > .2 or max_depth_error > .04):

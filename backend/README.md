@@ -56,17 +56,28 @@ yaw, target, servo command, error, PID terms, rail position, speed, forecast
 and timing. Positive yaw turns the cup toward the red player's left at the rim.
 A positive rail offset moves the rim toward that player's right.
 
+The full backend starts in **Predict** by default. It uses the same hoop
+phase filter as **P** in the GP0 panel. Wait for a target before pressing
+**A**. While the filter acquires the moving cycle, the target stays blank.
+For a stationary hoop it waits for at least 0.5 s of stable observations.
+The **Predict +466 ms** row shows the expected rail position at ball arrival.
+During pursuit the servo previews another 210 ms of motion. Once the yaw
+is within tolerance of the arrival angle, it holds the command to settle.
+The preview angle is logged as `preview_deg`, the arrival angle as `target_deg`.
+
 **Tag / target** compares the launcher angle from tag 7 to the requested
 yaw. The PID and final USB check use that tag angle. Tag 6 supplies the
 machine axes. The angle fit allows the center of tag 7 to move freely
-and uses no backboard, ball or pivot position. **Rig fit** is the separate
-geometry check used for projecting the cup. A visible tag can give a yaw
-reading even when the cup pose is unavailable. Motion still requires a
-consistent rig, a known ball and lever state, and authorization.
+and uses no backboard, ball or pivot position. **Rail** measures the lateral
+displacement of tag 2 relative to tag 6. The controller checks both
+measurements at decision time and again before sending a stroke.
+**Tags** counts decoded markers. **Yaw** and **Rail** indicate which
+measurements are available. **3-tag model** checks the assumed mount
+geometry separately. A model mismatch can leave both aiming inputs valid.
 
 The amber cross marks the rim center projected from the court and
 backboard tags. **Red gap** is the distance in pixels to the red rim
-tracker when it has a current observation. The `cam` and `rail` policies
+tracker when it has a current observation. The `predict`, `cam` and `rail` policies
 use the tags for aiming. Set `hoop.enabled` to `false` in the vision JSON
 to skip red detection or run this check with mock servos from the repo root.
 
@@ -74,8 +85,9 @@ to skip red detection or run this check with mock servos from the repo root.
 autohoops-sim/.venv/bin/python -B -m backend.check_sim --moving --no-red-rim
 ```
 
-A partial rig can still show a rail position and speed. The controller
-and the final USB check require a consistent three-tag pose. A
+A `partial` model with fresh yaw and rail data can still aim. Loss of either
+measurement inhibits a stroke. Older logs with only a combined status still
+require `tracked`. A
 [single-view reference](../vision_detection/RIG.md#preview-a-centered-launcher)
 works with mock servos only.
 
@@ -87,15 +99,21 @@ use the [camera calibration window](../vision_detection/RIG.md#mount-and-calibra
 
 | Game state | Entry and next cue |
 | --- | --- |
-| `waiting_for_ball` | Initial or recovered state. Wait for three consecutive observations of a seated ball with the lever resting. |
-| `ball_in` | Both servos stay idle. **A** authorizes one cycle with a fresh seated ball, lever at rest, a consistent three-tag pose and a valid target. Pixel aiming also requires a fresh red rim observation. Recheck before moving. |
+| `waiting_for_ball` | At startup or after a confirmed shot and recovery, wait for five consecutive observations of a seated ball with the lever resting. |
+| `ball_in` | Remember the ball until a confirmed shot. Both servos stay idle. **A** authorizes one cycle with a fresh seated ball, lever at rest, valid yaw and rail measurements and a valid target. Pixel aiming also requires a fresh red rim observation. Recheck before moving. |
 | `preloading` | Hold the measured yaw and move the lever toward its intermediate position. Wait for the Pico to report tracking and the camera to see three consecutive in-range observations with the ball seated. |
+| `loaded` | Preload is confirmed. Recheck the hold on the next frame before starting yaw control. |
 | `aiming` | Hold the preload. The camera measures launcher yaw and the PID follows the forecast target. Require error within 0.7° and speed at or below 4°/s for 80 ms. |
 | `ready` | Keep checking alignment. Return to aiming if it drifts. On a subsequent settled sample with the forecast window open, request one final press. |
 | `release` | The Pico accepted the press and holds yaw while finishing the stroke. Watch for a lever release timestamp after the command and three consecutive empty-cup observations. |
 | `launched` | Both visual cues confirmed departure. Increment the launch count once and enter recovery on the next observation. |
-| `recovering` | Wait for a resting lever, idle Pico and 200 ms since confirmed launch. A cancelled preload also returns through recovery. Recheck occupancy from scratch. |
+| `recovering` | Wait for a resting lever, idle Pico and 200 ms since confirmed launch. A cancelled preload returns to `ball_in` after the lever parks. |
 | `fault` | Stop motion and latch the reason, for example lost tracking, lever overtravel before the press, an unexpected release or a timeout. Resolve the cause before resetting. |
+
+**Cup / lever** reports live observations. **Ball latched** records the
+five-frame confirmation. A missed or empty reading cannot erase that
+confirmation. Only a confirmed departure clears it. A reset or cancellation
+before departure requires a fresh seated-ball observation and a new request.
 
 The game state and Pico phase are separate. The Pico moves through
 `idle → preloading → tracking → pressing → returning → parking → idle`. A press ACK
@@ -103,7 +121,11 @@ alone never increments the launch count. A launch does not establish a basket.
 
 **S** cancels a preload and requests return to rest. **R** clears a recoverable fault only
 when tracking has recovered, the lever is resting and the Pico is idle.
-**Q** or Escape exits. Lost cues during aiming, a stalled camera or an
+**Q** or Escape exits. After preload confirmation, Predict can keep aiming
+through up to 250 ms of missing tag 2 using a rim observation or the fitted
+cycle. It requires fresh yaw, lever and ball cues throughout. It resets
+settling during the gap and blocks a press until fresh tracking settles again.
+Loss of required cues during aiming, a stalled camera or an
 unconfirmed departure cancel the cycle. After the Pico accepts `PRESS`,
 the ball can leave before a stop or the 300 ms watchdog takes effect.
 Interrupting a press latches a fault. A USB fault requires reconnecting.
@@ -118,6 +140,17 @@ settings, selected profile, override file, its selected profile, then CLI
 options. Unknown host settings and values outside firmware bounds fail early.
 Use `--config` for the separate lens and vision calibration.
 
+Both dashboards show the configured **Kp, Ki, Kd** above the changing
+**P, I, D** corrections in degrees. Use any of `--kp`, `--ki`, `--kd` for
+one run, or save gains in the `pid` section for future runs. Restart the
+controller to apply changes. These examples use no physical outputs.
+
+```sh
+autohoops-sim/.venv/bin/python -B -m backend.run --print-config
+autohoops-sim/.venv/bin/python -B -m backend.run --source 0 --config vision_detection/config_local.json --show --kp 0.28 --ki 0.65 --kd 0.008
+autohoops-sim/.venv/bin/python -B -m backend.yaw_pid --demo --kp 0.28 --ki 0.65 --kd 0.008
+```
+
 | Setting | Default and purpose |
 | --- | --- |
 | `camera.device / width / height / fps` | 0, 1280 × 720, 30 FPS. Match the calibrated resolution. Check the actual mode printed at startup. |
@@ -125,11 +158,11 @@ Use `--config` for the separate lens and vision calibration.
 | `pid.integral_limit_deg / derivative_tau_s` | 3° integral contribution. The measured yaw rate filter uses 0.06 s on hardware and 0.03 s in simulation. Integration stops when saturation would worsen windup. |
 | `yaw.limit_deg / rate_deg_s` | ±30°, 120°/s. Host travel and slew limits. Check physical endpoints and rate separately on the Pico. |
 | `yaw.tolerance_deg / max_settle_rate_deg_s / settle_ms` | 0.7°, 4°/s, 80 ms. Hold the last command in tolerance and keep checking the moving target and measured speed. |
-| `ball.present_frames / empty_frames` | 3 / 3. Count consecutive control observations. At 60 FPS consider increasing these counts if the same time filter is needed. |
+| `ball.present_frames / empty_frames` | 5 / 3. Count consecutive seated frames at rest and empty frames after the press. At 60 FPS consider increasing these counts if the same time filter is needed. |
 | `fsm.preload_frames / preload_timeout_s / max_hold_s` | 3 in-range samples, 0.8 s to verify preload, 4.2 s maximum hold from Pico tracking. |
 | `fsm.arm_timeout_s / launch_timeout_s` | 4.8 s total authorization to press, 0.9 s to confirm release and empty cup. |
 | `fsm.cooldown_s / recovery_timeout_s` | 0.2 s minimum after confirmation, 1.2 s maximum to recover. |
-| `prediction.policy / horizon_s / period_s` | `cam`, 0.466 s from the final press observation to rim crossing in simulation, 2.831 s per measured cycle. |
+| `prediction.policy / horizon_s / period_s` | `predict`, 0.466 s from the final press observation to rim crossing in simulation. Cycle duration is 2.831 s in simulation and 2.93 s on the physical profile. |
 | `prediction.max_fit_error_m / max_spread_m` | 0.004 m fit RMS and 0.008 m forecast spread. Ambiguous fits keep the press window closed. |
 | `prediction.fit_sinusoid` | Disabled. Enables the optional vision model for pixel forecasts. The cam policy uses the recorded motion curve. |
 | `communication.baud / ack_timeout_ms / max_age_ms` | 115200, 80 ms per reply, 150 ms observation age. The Pico also checks ticket age. |
@@ -172,11 +205,320 @@ camera in both modes and change only the physical timing estimate.
    Measure several full backboard cycles before changing `period_s`.
    Verify the timing and tracking at both reversals.
 
+## Camera yaw PID on GP0
+
+Use this after calibration to test yaw independently of the shot controller.
+Keep the cup empty, the path clear and GP1 disconnected. Close other camera
+and serial programs. The helper runs in Pico RAM and drives GP0 alone.
+
+Run one command at a time from the repository root. The first uses simulated
+feedback and hides both hoop readings for 160 ms on each fast return.
+The second uses camera 0 and logs proposed outputs without USB.
+The third enables hardware access and waits for **A** before sending PWM.
+
+```sh
+PY=autohoops-sim/.venv/bin/python
+"$PY" -B -m backend.yaw_pid --demo
+"$PY" -B -m backend.yaw_pid
+"$PY" -B -m backend.yaw_pid --port /dev/cu.usbmodem1101
+```
+
+- **A** starts manual hold at the observed tag angle. This first command
+  uses the estimated pulse mapping and may cause some movement.
+- **← / →** change the target by 5° left or right. **0** aims straight ahead.
+- **H** tracks the live rim bearing. **P** tracks the predicted bearing at
+  ball arrival. Switch between them when tags 6, 7 and 2 are visible.
+  **P** only aims. It holds position while waiting for a confident phase or
+  half a second of stationary readings. It never sends a press command.
+- **M** returns to manual hold at the current yaw. An arrow also returns to
+  manual control.
+- **Space / Q** or leaving the window ends control and stops PWM. Disconnect
+  servo power if needed. The press servo and shot state machine stay idle.
+
+Tags 6 and 7 measure launcher yaw in the board frame. Each fresh camera
+sample drives one update of the existing `YawPID`. The Pico maintains 50 Hz
+PWM between updates. If the linkage crowds the lower edge of tag 6, vision
+tries a second set of ArUco threshold windows on the same image. Keep the
+white margin clear across the entire yaw sweep. Missing launcher feedback
+immediately suspends new commands. The host and Pico stop after 150 ms
+without usable feedback or commands.
+
+The panel compares the current rim bearing with the predicted arrival
+bearing. **Aim** is the desired launcher yaw now. **Preview** accounts for
+the time the yaw servo needs to follow the moving aim point.
+The tracker fits the [cam curve](../autohoops-sim/configs/hoop/cycle.csv) to
+the last 1.8 seconds of direct tag measurements. If the motor just started,
+it can acquire timing from the latest 0.75 seconds. An extended Kalman filter
+corrects the timing from measured displacement as the hoop moves. A stationary
+hoop, unclear phase or poor fit disables the lead.
+
+- **tag** uses the current board-to-hoop measurement.
+- **rim** fills a brief tag 2 gap with a fresh red rim detection. The tracker
+  searches near the tag-projected rim and learns rail direction and scale
+  from simultaneous tag and rim readings.
+- **cycle** advances a confident fit when neither measurement is usable.
+- **hold** keeps the previous pulse during a brief gap if motion is evident
+  but the phase is ambiguous. It still requires live launcher feedback.
+- **missing** suspends tracking commands. Only a new tag 2 measurement
+  restarts the gap timer. No fallback can authorize a shot.
+
+The separate launcher Kalman filter uses tag yaw, angular rate and the
+calibrated position corresponding to recent GP0 commands. Camera-only preview
+omits the command input. The panel and CSV distinguish measured yaw from
+the estimate. A predicted yaw alone cannot arm, issue commands or extend
+the 150 ms watchdog. The PID freezes integration during prediction and hold.
+In `yaw_filter`, the initial command delay (67 ms) and response time (55 ms)
+are estimates. Tune these against recordings along with camera noise
+(`measurement_deg`) and acceleration uncertainty (`accel_deg_s2`).
+
+Tune the shared tracker in the `prediction` section of
+[config.json](config.json) or a local `--control-config` override.
+`yaw_lead_s` defaults to 0.210 s. The latest GP0 sweep showed about 156 ms
+of delay. The additional time allows for smoothing and pulse interpolation.
+Increase it if motion lags and decrease it if the launcher turns too soon.
+`horizon_s` defaults to 0.466 s for the preloaded press and ball flight.
+This is a simulation estimate. Override it in either controller with
+`--horizon-s 0.466` once you have measured the actual crossing time.
+In **P**, the controller compares camera yaw to the 466 ms prediction and
+uses a 676 ms preview to start moving. **H** compares camera yaw to the
+current rim and uses a 210 ms preview. Neither mode authorizes a shot.
+`hoop_gap_s` defaults to 0.250 s since the last direct tag reading.
+Set `yaw_lead_s` or `hoop_gap_s` to zero to disable that feature.
+
+Both tracking modes continuously update the GP0 position inside the aiming
+tolerance. In `yaw_tracking`, `smoothing_s` (0.060 s) filters the command,
+`accel_deg_s2` (950°/s²) limits how quickly it changes speed, and `ramp_ms`
+(32 ms) interpolates accepted pulses on the Pico in all three modes.
+Set `ramp_ms` to zero for immediate pulse updates. The Pico still checks
+each command and stops after 150 ms without a valid one. The full shot
+controller retains its original stationary dwell and press checks.
+
+[yaw_map.json](yaw_map.json) holds the initial linear fit for this linkage.
+The Dec 16 18:51 sweep gave 0.085968° per µs and −0.654° at 1500 µs using
+the raw tag angle. The fit has about 1° RMS error including direction changes
+and camera delay. Check the sign and mechanical clearance on any new rig.
+Automatic outputs stay inside the recorded 1290–1805 µs interval. The manual
+jog tool has separate settings. Refit if the servo horn or tag mount changes.
+
+Tune `pid`, `yaw.rate_deg_s` and `yaw.tolerance_deg` in a local JSON override
+passed with `--control-config`. The default 120°/s is a command slew rate.
+Inspect `output/vision/yaw/pid-gp0-*.csv` for actual response. It logs target,
+measured yaw, error, commanded angle, pulse, PID contributions, camera processing
+age and USB acknowledgement time. A blank pulse means no update was issued.
+`hoop_deg` is the direct tag bearing. Compare `hoop_now_deg`, `hoop_source`,
+`tag_gap_s`, `lead_s` and `cycle_rms_m` against `target_deg` on fast returns.
+`aim_deg` is the PID reference, `target_deg` the servo preview and
+`arrival_deg` the predicted rim bearing at `horizon_s`. Compare `arrival_deg`
+with `hoop_deg` one horizon later. `command_rate_deg_s` is the planned
+tracking speed. A USB acknowledgement confirms acceptance of the pulse,
+which can take one ramp interval to reach the PWM output.
+`yaw_estimate_deg` and `yaw_source` show the filter state. `rim_x_px` and
+`rim_y_px` record the raw color detection when available.
+
+## Keyboard calibration
+
+Use one servo at a time. Power the Pico 2 W by USB and use an external
+regulated 5 V supply rated for at least 2 A for one DS3218. Join the supply
+negative, servo ground and Pico GND (physical pin 3). Connect servo power
+to the external positive terminal. Leave the other servo unplugged. See the
+[Pico 2 W pinout](https://datasheets.raspberrypi.com/picow/pico-2-w-pinout.pdf)
+and [DS3218 electrical ratings](https://www.dsservo.com/d_file/DS3218%20datasheet.pdf).
+
+| Mode | Signal | Keys | Folder |
+|---|---|---|---|
+| `backend.calibrate_yaw` | GP0, physical pin 1 | ← left, → right | `output/vision/yaw/` |
+| `backend.calibrate_press` | GP1, physical pin 2 | ↓ press, ↑ return toward rest | `output/vision/press/` |
+
+Both tools default to the same hold-to-move profile for `demo` and `jog`.
+Press **A** to arm at 1500 µs. Holding an arrow changes the command by
+1 µs per update at a nominal 4.5°/s. Release the arrow to hold position.
+Use `--speed 2` for slower travel (1–4.5°/s) or `--step` for individual
+0.5° steps in the terminal. These are nominal shaft angles. The two
+linkages have separate measured motion, references and travel limits.
+
+Each session uses its own camera reference and detached alignment. The Pico
+fixes the selected pin for the session. Both tools write `jog-*.csv` files
+automatically. A `command` row records the acknowledged pulse in microseconds
+and nominal shaft offset. Match later `frame` rows by `time_s` to see the
+measured response. `relative_deg` refers to the selected mechanism and
+`tag_yaw_deg` and `lever_deg` are the raw camera estimates. The servo
+provides no shaft position feedback. `demo-*.csv` files contain simulated data.
+
+### Yaw only on GP0
+
+**Manual yaw is the default for `jog` and `demo`.** Focus the yaw window.
+**A** sends 1500 µs. Hold **← / →** to move and release to hold the last
+position. **Space / Q** stops the signal and exits. No software angle
+limit applies to manual yaw. Monitor the linkage and stop before contact.
+The 500–2500 µs electrical range can exceed mechanical travel. Camera
+angles are logged when available. Missing tags do not stop manual yaw.
+A stalled camera stream or USB watchdog timeout still stops the session.
+
+Use this separate calibration tool before enabling the shot controller.
+It loads a temporary [MicroPython helper](pico/servo_calibration.py) into RAM,
+leaves the board files in place and never configures GP1. Close the dashboard
+and USB monitors. Leave the Pico at an idle MicroPython prompt. Keep the ball
+out and disconnect launcher servo power and signal for this test.
+
+From the repository root, try the keyboard with no camera or USB access first.
+
+```sh
+PY=autohoops-sim/.venv/bin/python
+"$PY" -B -m backend.calibrate_yaw demo
+```
+
+**Start with the launcher at its present center.** The GP0 signal cannot tell
+us the actual angle of an unpowered servo. The camera can measure launcher yaw,
+but it cannot tell us which pulse will hold that angle. An unknown gear ratio,
+overshoot or a loose horn can exceed a software limit. Fit physical travel
+limits at or inside ±10° of the original position before driving the linkage.
+The camera guard reacts after a frame arrives.
+
+1. With the mechanism still, save its original angle. This step uses camera 0
+   and tags 6 and 7 only for yaw. It never opens USB. The center is the median
+   of 12 stable frames. It stays fixed across restarts. The default lens and
+   marker profile is `output/vision/rig-verify/centered-yaw.json` when present,
+   otherwise `vision_detection/config_local.json`. Use the same `--config`
+   and `--source` for all three commands.
+
+```sh
+"$PY" -B -m backend.calibrate_yaw reference
+```
+
+2. Switch off servo power and **mechanically disconnect the yaw servo from
+   the launcher**. Only proceed if the bare shaft can rotate freely. The
+   detached shaft can turn more than 10° when seeking neutral. If the shaft
+   itself must stay within ±10°, stop after the camera reference until its
+   current holding pulse is known. Use the Pico's actual USB device below.
+   Follow the prompt to apply the [DS3218 neutral pulse](https://www.dsservo.com/d_file/DS3218%20datasheet.pdf#page=2)
+   of 1500 µs briefly. Once pulses stop, switch power off. Reattach the
+   linkage without shifting the centered shaft or the original launcher position.
+
+```sh
+PORT=/dev/cu.usbmodem1101
+"$PY" -B -m backend.calibrate_yaw align-detached --port "$PORT"
+```
+
+3. Verify alignment, restore yaw power and run the command below for
+   continuous control. The following safeguards apply only with `--step`.
+   In step mode **A** enables GP0 only when the last 12 measurements are stable
+   and within 0.75° of the saved neutral. **Left / Right** move one nominal
+   0.5° shaft step, at most once every 350 ms. Left is positive yaw. Start
+   with one tap, check the sign and return to center. If needed, restart
+   with `--reverse`. **Space / Q** stops pulses and exits without a return
+   move. The tool refuses to re-zero at an offset on the next run.
+
+```sh
+"$PY" -B -m backend.calibrate_yaw jog --port "$PORT"
+```
+
+In `--step` mode both ends cap commands at ±10° nominal shaft travel (1389–1611 µs).
+The camera reference `zero_deg` in `output/vision/yaw/center.json` fixes the
+original bounds. When a verified 1500 µs hold has a different camera reading,
+`neutral_deg` stores that measured tag angle separately. The host and Pico
+then reduce the symmetric command range by the offset and the 0.75° arming
+tolerance, rounding inward to whole steps. The display shows both offsets.
+The CSV reports `relative_deg` from the servo neutral and retains the
+original reference as `original_zero_deg`. A new detached alignment clears
+the measured hold. Never replace the original reference to clear an arming error.
+At 8.5° measured travel from either reference, only steps back toward the
+neutral command are accepted.
+At 9.5°, missing or stale yaw, or a communication error, it ends the session.
+The Pico cuts pulses after 350 ms of silence. Cutting pulses does not remove
+servo power. If alignment or direction looks wrong, stop and power down.
+
+Hold each position for a second. Visit both sides and return to center to see
+deadband and backlash. The terminal prints stable readings and an estimate of
+signed degrees per microsecond. `output/vision/yaw/` contains `center.json`
+and timestamped CSV files with camera read times, tag angles, offsets and
+acknowledged commands. Compare each command with later frames for delay and
+settling. These measurements cover the tested interval only. The tool leaves
+the PID, normal ±30° endpoints and press calibration unchanged.
+
+### Press only on GP1
+
+Keep the cup empty and the path clear. A spring can release when pulses stop.
+Disconnect GP0 with power off. For a keyboard preview without USB or camera,
+run `"$PY" -B -m backend.calibrate_press demo`.
+
+1. With the cup empty, the lever at rest and the servo unpowered, record 12
+   consecutive frames with visible tags 6 and 7 and a lever reading of 0–1°.
+
+```sh
+"$PY" -B -m backend.calibrate_press reference
+```
+
+2. With power off, mechanically disconnect the press servo from the lever.
+   As for yaw, the free shaft can move more than 10° during alignment. Only
+   proceed when this is safe. Restore power to the isolated servo and follow
+   the prompt to establish the 1500 µs neutral.
+
+```sh
+"$PY" -B -m backend.calibrate_press align-detached --port "$PORT"
+```
+
+3. Switch servo power off, reconnect with the lever at rest and the shaft
+   still centered, then restore power. Verify the physical travel limits.
+
+```sh
+"$PY" -B -m backend.calibrate_press jog --port "$PORT"
+```
+
+Press **A** once the screen shows a stable empty cup at rest. Briefly hold
+**↓** to press, release to hold position, then hold **↑** to return to rest.
+The window shows the measured lever angle and commanded shaft angle separately.
+Verify direction
+before continuing. If reversed, return to zero and restart with `--reverse`.
+The Pico enforces one-sided travel from rest to 111 µs (about 10° nominal
+shaft movement). The camera estimates lever travel in 1° increments. At 4° only return commands
+are accepted. A reading of 6° or more, an occupied or uncertain cup or
+lost feedback ends the session. These conservative initial thresholds are
+for manual calibration only. They do not establish a safe preload or fire
+position. Use **Space / Q** to stop pulses and exit.
+
+### Mark the three GP1 positions by eye
+
+Try `"$PY" -B -m backend.calibrate_press demo` first. In either the GUI or
+terminal, release the arrow and visually check the mechanism before pressing a
+number. The number keys only label the last acknowledged pulse. They never
+command motion. The demo uses synthetic pulses and observations.
+
+| Key | CSV position | What to observe with the cup empty |
+| --- | --- | --- |
+| **1** | `rest` | The lever is unloaded and the linkage is clear. Mark again after returning. |
+| **2** | `preload` | The mechanism is loaded, can hold without tripping, and can return to rest without firing. |
+| **3** | `fire` | The intended end of the stroke after the mechanism trips. Leave this unmarked if unverified or unreachable. |
+
+For hardware, complete the reference and detached alignment above. Use
+`"$PY" -B -m backend.calibrate_press jog --port "$PORT"` to
+save a local JPEG at each mark. Use `--no-snapshots` for CSV only. No extra
+tag on the press servo is needed. Live jogging still checks the existing
+tags, lever and empty cup. The 4° return-only threshold may prevent reaching
+the trip point. Never substitute the travel limit for a fire measurement.
+
+First check **1 → 2 → 1**. Repeat with the same approach direction and
+compare the values after returning. Only record **1 → 2 → 3 → 1** if the
+full stroke can be observed within the existing limits. Each new mark needs
+a new command and a subsequent camera frame. The CSV records the pulse,
+approach, time since the command, camera timestamp and optional image name.
+Review each session independently from the repository root.
+
+```sh
+autohoops-sim/.venv/bin/python -B -m backend.press_marks output/vision/press/jog-*.csv
+```
+
+Check the count, median, range and signed pulse differences. Overlapping
+ranges or inconsistent ordering need another measurement. The pulse span
+fraction describes the command only. It cannot establish lever angle,
+release timing or `PRELOAD_DEPTH`. The mark time includes human reaction
+time. Measure the actual release delay separately from a synchronized
+recording. The tool leaves `PRESS_US` and `PRELOAD_VERIFIED` unchanged.
+
 ## Pico setup
 
 1. Install [MicroPython for Pico 2 W](https://micropython.org/download/RPI_PICO2_W/).
 2. Edit [pico/settings.py](pico/settings.py) for the two DS3218 180° positional
-   servos. GP2 for yaw, GP4 for press and 50 Hz are starting settings.
+   servos. GP0 drives yaw and GP1 drives the press servo, both at 50 Hz.
    The 180° rating describes shaft travel. The ±30° yaw limit describes
    the launcher linkage. Check the servo specifications, use a servo-rated
    external supply with common ground and verify unloaded travel before
@@ -255,14 +597,16 @@ delayed or missing replies.
 ## Replace a component
 
 [GameController](control.py) owns the game states and PID. Policies in
-[host.py](host.py) accept a schema 2 observation and return
+[host.py](host.py) and [hoop_follow.py](hoop_follow.py) accept a schema 2 observation and return
 `(target_yaw_deg, window_open)` or `None` to inhibit motion. An open window
 still requires operator authorization, healthy cues and settled yaw.
 Use `--policy my_module:decide` to supply your own function.
 
-- `cam` fits up to 1.8 s of board observations to the
+- `predict` uses the filtered motion cycle and a separate servo preview.
+  A moving target must pass the phase and forecast spread checks to permit a press.
+- `cam` is the previous policy. It fits up to 1.8 s of board observations to the
   [recorded cam curve](../autohoops-sim/configs/hoop/cycle.csv). It needs
-  at least eight samples over 0.4 s. Use this for the measured moving mode.
+  at least eight samples over 0.4 s.
 - `rail` predicts the tag-derived rail displacement using the measured
   velocity. Older logs without `hoop_offset_m` use the pixel forecast and lens geometry.
   It withholds a press outside ±44 mm. A linear forecast can miss reversals.

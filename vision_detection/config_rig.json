@@ -4,7 +4,7 @@
     "dictionary": "DICT_4X4_50", "id": 7, "size_m": 0.036,
     "tilt_deg": 35, "center_m": [0.0704, 0.020, 0.142844],
     "min_side_px": 24, "max_error_px": 3.0, "max_yaw_deg": 37,
-    "max_gap_s": 0.12, "rate_window_s": 0.10,
+    "max_gap_s": 0.12, "rate_window_s": 0.10, "max_heading_tilt_deg": 10,
     "cup": {
       "red_hsv_low": [165, 65, 45], "red_hsv_high": [7, 255, 255],
       "sample_radius_fraction": 0.65,
@@ -22,7 +22,7 @@
     "court": {"id": 6, "size_m": 0.040, "center_m": [-0.1461, 0, 0.022459], "tilt_deg": 4.2856, "rotation_cw_deg": -90},
     "backboard": {"id": 2, "size_m": 0.040, "center_m": [-0.2683, 0, 0.200], "tilt_deg": 90, "rotation_cw_deg": 0},
     "rim_center_m": [-0.230, 0, 0.170], "max_offset_m": 0.044,
-    "max_error_px": 2.0, "rate_window_s": 0.10
+    "max_error_px": 2.0, "max_joint_error_px": 3.0, "rate_window_s": 0.10
   },
   "hoop": {"enabled": true, "rim": true, "hsv_low": [170, 105, 60], "hsv_high": [8, 255, 255],
     "min_area": 350, "max_area": 35000, "min_circularity": 0.10,

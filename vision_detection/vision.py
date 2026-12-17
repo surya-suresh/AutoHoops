@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 from checkerboard import board_preview
 from detection import color_mask, detect
-from launcher import LauncherTracker
+from launcher import LauncherTracker, near_cup_ball
 from tracking import Tracker, HoopModel
 from shot import ShotEstimator
 
@@ -60,7 +60,7 @@ class VisionPipeline:
         self.ball = Tracker(self.cfg['ball'])
         self.shot.arm(t)
 
-    def _track_ball(self, hsv, launcher, t):
+    def _track_ball(self, hsv, launcher, t, frame=None):
         cfg = self.cfg['ball']
         if launcher is not None and cfg.get('track_from_cup'):
             loaded = launcher['ball_in_cup'] is True
@@ -76,6 +76,26 @@ class VisionPipeline:
             if self.last_loaded_t is None or t - self.last_loaded_t > cfg['max_flight_s']:
                 # Ignore spares and rail motion outside the flight window.
                 return None, color_mask(hsv, cfg)
+        elif launcher is not None:
+            # A confirmed cup match already contains a ball measurement.
+            # The general flight detector can miss a ball split by dark seams.
+            match = None
+            marker = self.cfg['launcher']
+            if (frame is not None and marker.get('calibration_mode') == 'single_view'
+                    and launcher['ball_in_cup'] is not False and launcher.get('marker_yaw_deg') is not None
+                    and self.launcher.pose is not None):
+                match = near_cup_ball(frame, hsv, self.launcher.pose, launcher['marker_yaw_deg'],
+                                      marker.get('cup', {}).get('orange', cfg))
+                # Preview evidence alone must never change the controller's cup or lever flags.
+                launcher['ball_near_cup'] = match is not None
+            if match is None and launcher['ball_in_cup'] is True:
+                match = self.launcher.seated_ball(launcher)
+            if match is not None:
+                if not self.was_loaded:
+                    self.ball = Tracker(cfg)
+                self.was_loaded = True
+                return self.ball.update(t, match), color_mask(hsv, cfg)
+            self.was_loaded = False
         bd, mask = detect(hsv, cfg, self.ball.expected(t), background=self.loaded_mask)
         return self.ball.update(t, bd), mask
 
@@ -84,13 +104,23 @@ class VisionPipeline:
         if self.launcher and frame.shape[:2] != (camera['height'], camera['width']):
             raise ValueError('Frame resolution does not match the rig calibration')
         hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
+        launcher = self.launcher.update(frame, hsv, t) if self.launcher else None
         if self.cfg['hoop'].get('enabled', True):
-            hd,hm=detect(hsv,self.cfg['hoop'],self.hoop.expected(t))
+            expected = self.hoop.expected(t)
+            rig = self.launcher.rig if self.launcher else None
+            if rig and rig.get('rim_px') is not None:
+                # Anchor the color search to the carriage. A larger red object
+                # can otherwise win the initial contour search indefinitely.
+                anchor = rig['rim_px']
+                if expected is not None and math.dist(anchor, expected) > self.cfg['hoop']['gate_px']:
+                    self.hoop = Tracker(self.cfg['hoop'])
+                    self.model = HoopModel(self.cfg['prediction'])
+                expected = anchor
+            hd,hm=detect(hsv,self.cfg['hoop'],expected)
         else:
             hd,hm=None,np.zeros(frame.shape[:2], np.uint8)
-        launcher = self.launcher.update(frame, hsv, t) if self.launcher else None
         h=self.hoop.update(t,hd)
-        b,bm=self._track_ball(hsv, launcher, t)
+        b,bm=self._track_ball(hsv, launcher, t, frame)
         self.model.update(t,None if hd is None else h['measurement'])
         pred=self.model.predict(t,self.cfg['prediction']['horizon_s'],h)
         event=self.shot.update(t,h,b)

@@ -9,8 +9,9 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from backend.config import load_config, vision_config
-from backend.dashboard import dashboard
+from backend.config import load_config, make_policy, vision_config
+from backend.hoop_follow import HoopFollow
+from backend.dashboard import _fit_label, dashboard
 from backend.host import CamPolicy, RailPolicy, PixelPolicy
 from backend.run import Operator, configure, main, options, press_allowed, run_live, show
 from backend.session import Session
@@ -73,6 +74,75 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "resolution"):
             vision_config(self.cfg, True)
 
+    def test_pid_overrides_reach_controller_and_logs(self):
+        path = self.write(dict(pid=dict(kp=.1, ki=.2)))
+        cfg = configure(options(["--print-config", "--control-config", str(path),
+                                 "--kp", ".32", "--kd", "0"]))["control"]
+        session = Session(self.link, make_policy(cfg, {}), cfg, Mock())
+        game = session.sample(observation(0), 0.)
+        self.assertEqual(game["pid_gains"], dict(kp=.32, ki=.2, kd=0.))
+        self.assertEqual(session.log.append.call_args.args[0]["game"]["pid_gains"], game["pid_gains"])
+        self.assertEqual(game["pid"], dict(p=0., i=0., d=0.))
+        for key, value in [("--kp", "-1"), ("--ki", "nan"), ("--kd", "inf")]:
+            with self.assertRaisesRegex(ValueError, "Invalid pid"):
+                configure(options(["--print-config", key, value]))
+
+    def forecast_frame(self, i, y, *, preloaded=False):
+        item = observation(i, preloaded=preloaded)
+        item.state["launcher"]["marker_yaw_deg"] = 0.
+        rig = item.state["rig"]
+        rig["hoop_status"] = "missing" if y is None else "tracked"
+        if y is not None:
+            rim = np.eye(4)
+            rim[0, 3] = -.23
+            rig.update(T_base_rim=rim.tolist(), hoop_offset_m=float(y))
+        return item
+
+    def test_default_backend_matches_p_mode_arrival_and_preview(self):
+        for profile in ("sim", "physical"):
+            cfg = load_config(profile)
+            policy = make_policy(cfg, {})
+            session = Session(DryRun(), policy, cfg, Mock())
+            follow = HoopFollow(cfg["prediction"])
+            for i in range(80):
+                t = i / 30
+                item = self.forecast_frame(i, follow.cycle.offset(t))
+                follow.update(item.state, t)
+                game = session.sample(item, t)
+                self.assertEqual(game["policy"], "predict")
+                self.assertEqual(game["target_deg"], follow.arrival)
+                self.assertEqual(game["preview_deg"], follow.intercept)
+                if i == 0:
+                    self.assertIsNone(game["target_deg"])
+                if i > 40:
+                    self.assertIsNotNone(game["target_deg"])
+            self.assertNotEqual(game["target_deg"], game["preview_deg"])
+
+    def test_missing_hoop_can_only_track_during_bounded_gap(self):
+        policy = make_policy(self.cfg, {})
+        session = Session(self.link, policy, self.cfg, Mock(), arm_once=True)
+        for i in range(43):
+            t = i / 30
+            item = self.forecast_frame(i, policy.cycle.offset(t) if i < 35 else None,
+                                       preloaded=i >= 22)
+            game = session.sample(item, t)
+            if 35 <= i < 42:
+                self.assertEqual(game["forecast_source"], "cycle")
+                self.assertEqual(game["game_state"], "aiming")
+                self.assertFalse(game["window_open"])
+                self.assertFalse(game["settled"])
+        self.assertEqual(game["fault"], "cue_lost")
+        self.assertEqual(session.presses, 0)
+
+    def test_stationary_forecast_requires_evidence_and_cannot_arm_on_loss(self):
+        policy = make_policy(self.cfg, {})
+        session = Session(self.link, policy, self.cfg, Mock())
+        for i in range(17):
+            item = self.forecast_frame(i, .01 if i < 16 else None)
+            game = session.sample(item, item.t_s)
+            self.assertEqual(game["window_open"], i == 15)
+        self.assertFalse(session.controller.request_launch())
+
     def test_old_calibration_preserved_with_new_threshold_defaults(self):
         calibration = vision_config(self.cfg, False)
         del calibration["launcher"]["cup"]
@@ -134,20 +204,45 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'preview only'):
             configure(options(args + ['--port', '/dev/mock']))
 
+    def test_aiming_with_independent_tags_does_not_require_a_joint_fit(self):
+        game = self.session.controller
+        item = observation(0)
+        op = Operator(150)
+        stream = Mock(error=None, latest=item)
+        stream.raw.closed = False
+        item.state["launcher"]["marker_yaw_deg"] = 2.
+        rim = np.eye(4)
+        rim[0, 3] = -.23
+        rig = item.state["rig"]
+        rig.update(status="partial", hoop_status="tracked", launcher_status="inconsistent",
+                   hoop_offset_m=.01, hoop_velocity_m_s=0., T_base_rim=rim.tolist())
+        for policy in (CamPolicy(), RailPolicy(vision_config(self.cfg, True)["camera"])):
+            game.policy = policy
+            self.assertTrue(game.tracking_valid(item.state))
+            self.assertIsNotNone(policy(item.state))
+            self.assertTrue(press_allowed(op, stream, item, game, True, preload=True))
+            for obj, key, value in ((rig, "hoop_status", "missing"), (item.state["launcher"], "status", "missing"),
+                                    (item.state["launcher"], "marker_yaw_deg", None)):
+                original, obj[key] = obj[key], value
+                self.assertFalse(game.tracking_valid(item.state))
+                self.assertIsNone(policy(item.state))
+                self.assertFalse(press_allowed(op, stream, item, game, True, preload=True))
+                obj[key] = original
+
     def test_pid_and_ticket_use_tag_measurement_not_joint_yaw(self):
         game = self.session.controller
         op = Operator(150)
         stream = Mock(error=None)
         stream.raw.closed = False
-        for i in range(4):
+        for i in range(game.ball["present_frames"]):
             item = observation(i, yaw=10.)
             item.state['launcher']['marker_yaw_deg'] = 0.
             game.update(item.state, item.t_s)
         self.assertTrue(game.request_launch())
-        item = observation(4, yaw=10.)
+        item = observation(i+1, yaw=10.)
         item.state['launcher']['marker_yaw_deg'] = 0.
         self.assertEqual(game.update(item.state, item.t_s)['command_deg'], 0.)
-        stream.latest = observation(5, yaw=10.)
+        stream.latest = observation(i+2, yaw=10.)
         for yaw, allowed in [(0., True), (5., False), (None, False)]:
             stream.latest.state['launcher']['marker_yaw_deg'] = yaw
             self.assertEqual(press_allowed(op, stream, item, game, True, preload=True), allowed)
@@ -185,7 +280,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(press_allowed(op, stream, item, game, True))
 
     def test_camera_stall_and_reset_require_current_cues(self):
-        for i in range(5):
+        for i in range(6):
             item = observation(i)
             self.session.sample(item, item.t_s)
         self.assertEqual(self.link.status(), "preloading")
@@ -215,14 +310,24 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(self.link.driver.enabled)
 
     def test_cancel_starts_return_at_current_camera_time(self):
-        for i in range(15):
+        for i in range(30):
             self.session.sample(observation(i, preloaded=i >= 10), i/30)
+            if self.session.last["game_state"] == "aiming":
+                break
         self.assertEqual(self.session.last["game_state"], "aiming")
         held = self.link.game.depth
-        out = self.session.sample(observation(15, preloaded=True), .5, action="stop")
+        out = self.session.sample(observation(i+1, preloaded=True), (i+1)/30, action="stop")
         self.assertEqual(out["phase"], "returning")
         self.assertEqual(self.link.game.depth, held)
         self.assertEqual(out["launches"], 0)
+
+    def test_dashboard_distinguishes_corner_error_and_yaw_limit(self):
+        rig = dict(status="tracked", joint_error_px=2.33, max_joint_error_px=3.)
+        self.assertEqual(_fit_label(rig), "tracked  2.33 / 3 px")
+        rig.update(status="partial", fit_rejection=dict(fit="joint", reason="yaw_deg", value=-38.1, limit=37))
+        self.assertEqual(_fit_label(rig), "yaw 38.1 > 37 deg")
+        rig["fit_rejection"] = dict(fit="launcher", reason="error_px", value=2.4, limit=2.)
+        self.assertEqual(_fit_label(rig), "launcher 2.40 > 2 px")
 
     def test_dashboard_never_writes_to_vision_input(self):
         image = np.zeros((720, 1280, 3), np.uint8)
@@ -279,7 +384,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertTrue(any(r["transition"] for r in logged))
             if expected:
                 self.assertEqual({r["game"]["game_state"] for r in logged}, {
-                    "waiting_for_ball", "ball_in", "preloading", "aiming",
+                    "waiting_for_ball", "ball_in", "preloading", "loaded", "aiming",
                     "ready", "release", "launched", "recovering"})
             self.assertIn("pid", logged[-1]["game"])
             self.assertEqual(logged[-1]["metrics"]["age_ms"], 0)

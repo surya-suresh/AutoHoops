@@ -3,7 +3,7 @@ import math
 from pathlib import Path
 
 from .config import load_config
-from .control import GameController
+from .control import GameController, rig_observed
 from .transport import DryRun, MockServos, SerialLink  # original public imports
 
 
@@ -37,7 +37,7 @@ def tag_observed(state):
     import numpy as np
     rig = state.get("rig") or {}
     offset = rig.get("hoop_offset_m")
-    if (rig.get("status") != "tracked" or rig.get("hoop_status", "tracked") != "tracked"
+    if (not rig_observed(state) or rig.get("hoop_status", "tracked") != "tracked"
             or isinstance(offset, bool) or not isinstance(offset, (float, int))
             or not math.isfinite(offset) or abs(offset) > .044):
         return False
@@ -109,20 +109,36 @@ class RailPolicy:
         return math.degrees(math.atan2(-lateral, -forward)), True
 
 
-class CamPolicy:
+class CamCycle:
+    """Periodic rail displacement shared by shot planning and GP0 tracking."""
+
+    def __init__(self, period_s):
+        import numpy as np
+        csv = Path(__file__).resolve().parents[1] / "autohoops-sim/configs/hoop/cycle.csv"
+        self.times, self.offsets = np.loadtxt(csv, delimiter=",", skiprows=1).T
+        self.times *= period_s / self.times[-1]
+        self.phases = np.arange(0, self.times[-1], .004)
+
+    def offset(self, times):
+        import numpy as np
+        return np.interp(times % self.times[-1], self.times, self.offsets)
+
+    def phase_errors(self, ts, y):
+        import numpy as np
+        predicted = self.offset(self.phases[:, None] + (ts - ts[-1]))
+        return np.sqrt(np.mean((predicted - y) ** 2, axis=1))
+
+
+class CamPolicy(CamCycle):
     """Estimate the phase of the measured cam from recent board observations."""
 
     hoop_observed = staticmethod(tag_observed)
 
     def __init__(self, horizon_s=.466, *, period_s=2.831, max_fit_error_m=.004, max_spread_m=.008):
-        import numpy as np
-        csv = Path(__file__).resolve().parents[1] / "autohoops-sim/configs/hoop/cycle.csv"
-        self.times, self.offsets = np.loadtxt(csv, delimiter=",", skiprows=1).T
-        self.times *= period_s / self.times[-1]
+        super().__init__(period_s)
         self.max_fit_error_m = max_fit_error_m
         self.max_spread_m = max_spread_m
         self.predicted_offset_m = None
-        self.phases = np.arange(0, self.times[-1], .004)
         self.samples = []
         self.horizon = horizon_s
 
@@ -141,15 +157,11 @@ class CamPolicy:
             return 0., False
         ts, y = np.array(self.samples).T
 
-        def offset(times):
-            return np.interp(times % self.times[-1], self.times, self.offsets)
-
-        predicted = offset(self.phases[:, None] + (ts - t))
-        rms = np.sqrt(np.mean((predicted - y) ** 2, axis=1))
+        rms = self.phase_errors(ts, y)
         if rms.min() > self.max_fit_error_m:
             return 0., False
         # Withhold presses if plausible phases disagree at crossing time.
-        future = offset(self.phases[rms <= rms.min() + .001] + self.horizon)
+        future = self.offset(self.phases[rms <= rms.min() + .001] + self.horizon)
         self.predicted_offset_m = float(np.median(future))
         yaw = math.degrees(math.atan2(-self.predicted_offset_m, -rig["T_base_rim"][0][3]))
         return yaw, bool(np.ptp(future) < self.max_spread_m)

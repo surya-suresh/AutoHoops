@@ -8,6 +8,7 @@
     "prediction": {"velocity_fit_s": 0.24}
   },
   "rig": {
+    "references": {"max_joint_error_px": 2.0},
     "camera": {
       "matrix": [[906.78793348, 0, 639.5], [0, 906.78793348, 359.5], [0, 0, 1]],
       "distortion": [0.04, -0.09, 0, 0, 0]
