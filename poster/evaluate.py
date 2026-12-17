@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from backend.config import load_config
-from backend.hoop_follow import HoopFollow
+from backend.aim.hoop import HoopFollow
 
 BASE = Path("output/vision/yaw")
 CAL = [BASE / f"pid-gp0-20261216-{s}.csv" for s in ("192633-384302", "193544-237331")]

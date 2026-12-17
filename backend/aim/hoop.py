@@ -4,8 +4,8 @@ import math
 
 import numpy as np
 
-from .config import ROOT
-from .control import rig_observed
+from ..config import ROOT
+from .pid import rig_observed
 
 
 def tag_observed(state):

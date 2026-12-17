@@ -4,11 +4,11 @@ import math
 import unittest
 
 from backend.config import load_config
-from backend.control import GameController
-from backend.host import CamPolicy, PixelPolicy, RailPolicy
-from backend.transport import DryRun, SerialLink
-from backend.pico.controller import MAX_AGE_MS, WATCHDOG_MS
-from backend.pico.hardware import PWMServos
+from backend.ah1.game import GameController
+from backend.ah1.policies import CamPolicy, PixelPolicy, RailPolicy
+from backend.ah1.transport import DryRun, SerialLink
+from backend.ah1.pico.controller import MAX_AGE_MS, WATCHDOG_MS
+from backend.ah1.pico.hardware import PWMServos
 from backend.run import options
 
 

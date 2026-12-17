@@ -10,13 +10,13 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from backend.config import load_config, make_policy, vision_config
-from backend.hoop_follow import HoopFollow
-from backend.dashboard import _fit_label, dashboard
-from backend.host import CamPolicy, RailPolicy, PixelPolicy
+from backend.aim.hoop import HoopFollow
+from backend.ah1.dashboard import _fit_label, dashboard
+from backend.ah1.policies import CamPolicy, RailPolicy, PixelPolicy
 from backend.run import Operator, configure, main, options, press_allowed, run_live, show
-from backend.session import Session
+from backend.ah1.session import Session
 from backend.stream import Observation
-from backend.transport import DryRun
+from backend.ah1.transport import DryRun
 
 
 def observation(i, *, present=True, lever="rest", yaw=0.0, preloaded=False):

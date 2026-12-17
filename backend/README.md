@@ -521,7 +521,7 @@ target must be at most 75 ms apart. Missing measurements stay blank.
 ## Simulation and replay
 
 The following commands use the independent visual preload path. Its
-`GameController` in [control.py](control.py) requires lever observations.
+`GameController` in [game.py](ah1/game.py) requires lever observations.
 Its dry run implements the AH1 protocol in memory. The station uses
 [dual.py](pico/dual.py) and the GP1 pulse map instead. Use `backend.run` for
 replay and comparison. Its optional USB mode requires separate persistent

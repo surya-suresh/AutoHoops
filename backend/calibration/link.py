@@ -2,9 +2,9 @@
 
 from contextlib import contextmanager
 from pathlib import Path
-import time
 
-from .pico import servo_calibration as device
+from ..usb import ram_program
+from ..pico import servo_calibration as device
 
 
 class JogLink:
@@ -59,35 +59,3 @@ def pico(port_name, detached=False, *, axis="yaw", sign=1, max_steps=device.MAX_
     source = Path(device.__file__).read_bytes() + start.encode("ascii")
     with ram_program(port_name, source, axis) as port:
         yield JogLink(port, axis, sign, max_steps, smooth, start_us, full_range)
-
-
-@contextmanager
-def ram_program(port_name, source, axis):
-    """Run one helper with a matching READY banner and a common X stop command."""
-    import serial
-
-    with serial.Serial(port_name, 115200, timeout=1, write_timeout=.15, exclusive=True) as port:
-        # Do not interrupt a running program, reset the board or replace main.py.
-        port.write(b"\x01")
-        prompt = b"raw REPL; CTRL-B to exit\r\n>"
-        if not port.read_until(prompt, 512).endswith(prompt):
-            raise RuntimeError("Need an idle MicroPython prompt. Stop other programs and close serial monitors.")
-        running = False
-        try:
-            for i in range(0, len(source), 128):
-                port.write(source[i:i + 128])
-                time.sleep(.01)
-            port.write(b"\x04")
-            ready = axis.upper().encode("ascii") + b" READY"
-            if port.read(2) != b"OK" or port.read_until(b"\n", 128).strip() != ready:
-                raise RuntimeError(f"The Pico did not start its {axis} helper. Check MicroPython.")
-            running = True
-            port.timeout = .12
-            yield port
-        finally:
-            if running:
-                port.write(b"X")
-                port.timeout = .5
-                if not port.read_until(b"\x04\x04>", 512).endswith(b"\x04\x04>"):
-                    raise RuntimeError(f"Could not confirm {axis} shutdown. Disconnect servo power.")
-            port.write(b"\x02")

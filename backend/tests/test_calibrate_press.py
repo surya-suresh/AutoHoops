@@ -11,10 +11,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from backend import servo_calibration as cal
+from backend.calibration import jog as cal
 from backend.pico.servo_calibration import Servo
-from backend.servo_link import JogLink, pico
-from backend.yaw_window import HeldKeys
+from backend.calibration.link import JogLink, pico
+from backend.calibration.window import HeldKeys
 
 
 class PressTests(unittest.TestCase):
@@ -73,7 +73,7 @@ class PressTests(unittest.TestCase):
 
     def test_held_link_uses_matching_pico_profile_and_blocks_extra_travel(self):
         port = Mock()
-        with patch("backend.servo_link.ram_program", return_value=nullcontext(port)) as program:
+        with patch("backend.calibration.link.ram_program", return_value=nullcontext(port)) as program:
             with pico("dummy", axis="press", sign=-1, smooth=True) as link:
                 self.assertTrue(program.call_args.args[1].endswith(b"run(False, 'press', -1, 20, True)\n"))
                 port.read_until.side_effect = [f"{-i}\n".encode() for i in range(112)]

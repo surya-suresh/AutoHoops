@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import sys
 
-from .pico.controller import MAX_AGE_MS, MAX_YAW_DEG, SETTLE_MS, ARM_LIMIT_MS, HOLD_LIMIT_MS
+from .ah1.pico.controller import MAX_AGE_MS, MAX_YAW_DEG, SETTLE_MS, ARM_LIMIT_MS, HOLD_LIMIT_MS
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = Path(__file__).with_name("config.json")
@@ -134,11 +134,11 @@ def vision_config(cfg, simulated, calibration=None):
 
 
 def make_policy(cfg, v, center_px=None, px_per_degree=None):
-    from .host import CamPolicy, RailPolicy, PixelPolicy
+    from .ah1.policies import CamPolicy, RailPolicy, PixelPolicy
     p = cfg["prediction"]
     name = p["policy"]
     if name == "predict":
-        from .hoop_follow import PredictPolicy
+        from .aim.hoop import PredictPolicy
         return PredictPolicy(p)
     if name == "cam":
         return CamPolicy(p["horizon_s"], period_s=p["period_s"],

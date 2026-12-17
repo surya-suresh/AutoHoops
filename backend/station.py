@@ -11,12 +11,12 @@ from time import monotonic, sleep
 
 from .collection import Collection
 from .config import vision_module
-from .hoop_follow import tag_observed
+from .aim.hoop import tag_observed
 from .pico import dual, yaw_pid as firmware
 from .live import OUTPUT, camera_profile, live_options
-from .servo_link import ram_program
+from .usb import ram_program, exchange, program
 from .stream import Latest, LiveVision
-from .yaw_pid import Mapping, YawLoop, simulated_frame
+from .aim.yaw import Mapping, YawLoop, simulated_frame
 
 PRESS_MAP = Path(__file__).with_name("press_map.json")
 HEARTBEAT_S = .075
@@ -27,36 +27,11 @@ USB_MARGIN_S = .025
 class CameraPause(Exception):
     """End this armed session, leaving the dashboard and camera running."""
 
-PHASES = ("parking", "rest", "preloading", "settling", "loaded", "firing", "fired", "returning")
-
 
 def load_stroke(path):
     settings = json.loads(path.read_text())
     recording = settings.pop("recording")
     return dual.Stroke(**settings), recording
-
-
-def program(mapping, ramp, s):
-    # Run one RAM program and own the serial port only once.
-    params = (s.rest, s.preload, s.fire, s.speed, s.settle, s.hold, s.limit)
-    start = (f"\nimport machine\nyaw = Output(machine, {mapping.min_us}, {mapping.max_us}, {ramp})\n"
-             f"serve(DualOutput(yaw, Stroke{params}), 'DUAL')\n")
-    return (Path(firmware.__file__).read_bytes() + b"\n" +
-            Path(dual.__file__).read_bytes() + start.encode("ascii"))
-
-
-def exchange(port, pulse, action, stroke):
-    port.write(f"{action}{action}{pulse:04d}{4000-pulse:04d}\n".encode("ascii"))
-    reply = port.read_until(b"\n", 48)
-    parts = reply.decode("ascii", errors="replace").split()
-    if (not reply.endswith(b"\n") or len(parts) != 4 or parts[:2] != [action, str(pulse)]
-            or parts[2] not in PHASES or not parts[3].isdigit()
-            or not min(stroke.rest, stroke.fire) <= int(parts[3]) <= max(stroke.rest, stroke.fire)
-            or (action == "F" and parts[2] != "firing")
-            or (action == "L" and parts[2] != "preloading")
-            or (parts[2] == "loaded" and int(parts[3]) != stroke.preload)):
-        raise RuntimeError(f"Dual acknowledgement failed {reply!r}. Stopped without retry.")
-    return parts[2], int(parts[3])
 
 
 class Station:
@@ -280,13 +255,7 @@ class Station:
         valid = (not y.interrupted and y.tracking and y.hoop is not None
                  and y.follow.source == "tag" and y.predictive == (self.mode == "p")
                  and target is not None and y.low <= target <= y.high)
-        action = "H"
-        if key == "r" and self.phase in ("preloading", "settling", "loaded"):
-            action = "R"
-        elif (seated if self.auto else key == "l") and could_load and self.phase == "rest" and valid:
-            action = "L"
-        elif (self.auto or (key == "f" and was_ready)) and aligned and valid:
-            action = "F"
+        action = self._press_action(key, seated, could_load, was_ready, aligned, valid)
         if port is not None:
             start = monotonic()
             self.check_link(start)
@@ -297,6 +266,20 @@ class Station:
         if action == "F" and (now - self.loaded_at) * 1000 >= self.stroke.limit - 150:
             action = "H"
         self._send(port, now, pulse, action, aligned, valid, reason)
+
+    def _press_action(self, key, seated, could_load, was_ready, aligned, valid):
+        """Manual clicks require prior UI permission. Both modes need current aim."""
+        if key == "r" and self.phase in ("preloading", "settling", "loaded"):
+            return "R"
+        if not valid:
+            return "H"
+        load_requested = seated if self.auto else key == "l"
+        if self.phase == "rest" and could_load and load_requested:
+            return "L"
+        fire_requested = self.auto or (key == "f" and was_ready)
+        if self.phase == "loaded" and aligned and fire_requested:
+            return "F"
+        return "H"
 
     def _send(self, port, now, pulse, action, aligned, valid, reason):
         if port is not None:

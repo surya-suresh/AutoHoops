@@ -3,8 +3,9 @@ import unittest
 from unittest.mock import patch
 
 from backend.config import load_config
-from backend.control import GameController, YawPID, preload_confirmed
-from backend.transport import DryRun
+from backend.aim.pid import YawPID
+from backend.ah1.game import GameController, preload_confirmed
+from backend.ah1.transport import DryRun
 
 
 class PIDTests(unittest.TestCase):

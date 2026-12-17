@@ -7,9 +7,9 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from backend import servo_calibration as cal
+from backend.calibration import jog as cal
 from backend.pico.servo_calibration import CommandReader, Servo, movement
-from backend.servo_link import JogLink
+from backend.calibration.link import JogLink
 
 
 class SpeedTests(unittest.TestCase):

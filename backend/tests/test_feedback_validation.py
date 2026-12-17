@@ -4,8 +4,8 @@ from itertools import product
 import unittest
 
 from backend.config import load_config
-from backend.control import GameController
-from backend.transport import DryRun
+from backend.ah1.game import GameController
+from backend.ah1.transport import DryRun
 
 
 class Tabletop:

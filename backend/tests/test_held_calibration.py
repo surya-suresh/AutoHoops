@@ -11,10 +11,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from backend import servo_calibration as cal
+from backend.calibration import jog as cal
 from backend.pico.servo_calibration import Servo
-from backend.servo_link import JogLink
-from backend.yaw_window import HeldKeys
+from backend.calibration.link import JogLink
+from backend.calibration.window import HeldKeys
 
 
 class HeldCalibrationTests(unittest.TestCase):

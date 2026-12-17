@@ -285,7 +285,7 @@ reports unusable settings separately from interference in usable ones.
 ### Three-marker rig and webcam placement
 
 Run `./launch.sh mechanism --vision` for the red rig. All three
-[printable tags](../output/pdf/rig-markers.pdf) use DICT_4X4_50. ID 6 sits
+[printable tags](../vision_detection/printables/rig-markers.pdf) use DICT_4X4_50. ID 6 sits
 at the center of the inclined court with its printed top facing the player's
 left. ID 2 slides upright with the backboard over the score display. Each
 has a 40 mm black square and an 8 mm white margin. ID 7 turns with the

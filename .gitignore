@@ -8,8 +8,7 @@ __pycache__/
 /vision_sim.jsonl
 /vision_detection/config_local.json
 /vision_detection/vision_log.jsonl
-/output/*
-!/output/pdf/
+/output/
 /autohoops-sim/outputs/*
 !/autohoops-sim/outputs/launch_calibration/
 /AutoHoops-*.zip

@@ -64,3 +64,19 @@ GP1 example assumes 572 µs is a verified rest on this linkage.
 Nathan Ou, Timothy Park, Surya Suresh
 
 UC Berkeley — EECS 149/249A, Fall 2026
+
+## Where to make changes
+
+| Directory or file | Responsibility |
+|---|---|
+| [backend/station.py](backend/station.py) | Live and preview sessions, ball detection gates, preload and fire decisions |
+| [backend/aim/](backend/aim/) | Hoop prediction, yaw filtering, PID and pulse mapping shared by the station and GP0 tool |
+| [backend/calibration/](backend/calibration/) | Manual jog window, commands and measurement logging for either servo |
+| [backend/usb.py](backend/usb.py) and [backend/pico/](backend/pico/) | USB session and temporary MicroPython programs loaded by the station and calibration tools |
+| [backend/ah1/](backend/ah1/) | Separate AH1 game controller, transport and persistent firmware for the `backend.run` path and simulation checks |
+| [vision_detection/](vision_detection/) | Camera calibration, tag and ball tracking, printable targets |
+| [autohoops-sim/](autohoops-sim/) | Rendered mechanism and physics model |
+| [poster/](poster/) | Flight scoring, conformal evaluation and Matplotlib figures |
+
+Keep recordings and machine-specific calibration in the ignored local `output/` directory.
+Run `./verify.sh` for tests and command checks. Add `--full` for the simulator and rendered feedback checks.

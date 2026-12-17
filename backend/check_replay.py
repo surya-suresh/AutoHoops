@@ -8,8 +8,8 @@ from pathlib import Path
 import sys
 
 from .config import load_config, make_policy
-from .control import GameController
-from .transport import DryRun
+from .ah1.game import GameController
+from .ah1.transport import DryRun
 
 
 def run(rows, cfg, model):

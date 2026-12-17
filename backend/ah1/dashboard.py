@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from .control import measured_yaw
+from .game import measured_yaw
 
 
 def _val(value, digits=1, unit=""):

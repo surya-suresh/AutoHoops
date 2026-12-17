@@ -13,13 +13,13 @@ from statistics import median
 import sys
 from time import monotonic, sleep
 
-from .config import ROOT, load_config, vision_config, vision_module
-from .live import CALIBRATION, OUTPUT, profile_id
-from .pico.servo_calibration import (CENTER_US, MAX_STEPS, NEGATIVE, POSITIVE,
+from ..config import ROOT, load_config, vision_config, vision_module
+from ..live import CALIBRATION, OUTPUT, profile_id
+from ..pico.servo_calibration import (CENTER_US, MAX_STEPS, NEGATIVE, POSITIVE,
                                      initial_steps, pulse_us, step_limit)
-from .press_marks import MARKS, Snapshots, review
-from .stream import LiveVision
-from .servo_link import pico
+from ..press_marks import MARKS, Snapshots, review
+from ..stream import LiveVision
+from .link import pico
 
 
 MAX_AGE = .15
@@ -353,6 +353,18 @@ def keyboard(screen, stream, feedback, args, log, snapshot=None):
     extra = [None] * 5 if feedback.press else []
     last_cmd = last_draw = last_frame = -math.inf
     start = monotonic()
+
+    def record_mark(label, now):
+        pulse = pulse_us(steps, smooth)
+        details = []
+        if feedback.press:
+            image = snapshot(label, pulse, last_image) if snapshot else ""
+            details = [label, approach, now - last_cmd, last_frame - start, image]
+        log.writerow(["mark" if feedback.press else "center", now - start, feedback.zero,
+                      feedback.yaw, feedback.relative(now), pulse, sign * steps * unit,
+                      feedback.lever, feedback.ball, feedback.original, *details])
+        return pulse
+
     with nullcontext() if demo else pico(args.port, axis=feedback.axis, sign=sign,
                                          max_steps=feedback.max_steps, smooth=smooth, **custom) as link:
         last_usb = monotonic()
@@ -402,14 +414,9 @@ def keyboard(screen, stream, feedback, args, log, snapshot=None):
                                                    or last_frame - last_cmd < STEP_INTERVAL):
                     note = "Release arrows. Wait for 12 stable frames at rest and press C again."
                 else:
-                    pulse = pulse_us(steps, True)
                     measured = None if feedback.full_range else median(feedback.history)
                     label = "rest" if feedback.press else "center"
-                    image = snapshot(label, pulse, last_image) if snapshot else ""
-                    details = [label, approach, now - last_cmd, last_frame - start, image] if feedback.press else []
-                    log.writerow(["mark" if feedback.press else "center", now - start, feedback.zero,
-                                  feedback.yaw, feedback.relative(now), pulse, sign * steps * unit,
-                                  feedback.lever, feedback.ball, feedback.original, *details])
+                    pulse = record_mark(label, now)
                     if not demo:
                         path = OUTPUT / feedback.axis / "held.json"
                         data = dict(axis=feedback.axis, profile=args.profile, pulse_us=pulse,
@@ -429,12 +436,7 @@ def keyboard(screen, stream, feedback, args, log, snapshot=None):
                     note = "Wait for a new frame after motion, then mark again."
                 else:
                     label = MARKS[key]
-                    pulse = pulse_us(steps, smooth)
-                    image = snapshot(label, pulse, last_image) if snapshot else ""
-                    log.writerow(["mark", now - start, feedback.zero, feedback.yaw,
-                                  feedback.relative(now), pulse, sign * steps * unit,
-                                  feedback.lever, feedback.ball, feedback.original,
-                                  label, approach, now - last_cmd, last_frame - start, image])
+                    pulse = record_mark(label, now)
                     last_marked = last_cmd
                     note = f"Recorded {label} at {pulse} µs ({approach})."
             elif key in (ord("a"), ord("A")) and steps is None:
@@ -503,7 +505,7 @@ def jog(args, stream, zero, neutral=None):
             feedback = Feedback(zero, args.axis, neutral, manual=args.smooth,
                                 full_range=getattr(args, "full_range", False))
             if args.smooth:
-                from .yaw_window import JogWindow
+                from .window import JogWindow
                 try:
                     window = JogWindow(stream is None, args.speed, args.axis, feedback.full_range)
                 except ImportError as exc:

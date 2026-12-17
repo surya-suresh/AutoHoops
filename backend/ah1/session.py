@@ -6,8 +6,8 @@ from queue import Full, Queue
 from threading import Thread
 from collections import deque
 
-from .config import ROOT
-from .control import GameController
+from ..config import ROOT
+from .game import GameController
 
 
 def forecast_mm(policy, state):

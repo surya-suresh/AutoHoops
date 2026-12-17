@@ -6,8 +6,10 @@ from unittest.mock import Mock
 
 from backend.live import MAP
 from backend.config import load_config
-from backend.hoop_follow import hoop_target
-from backend.yaw_pid import (Mapping, YawLoop, firmware, send_position, simulated_frame)
+from backend.aim.hoop import hoop_target
+from backend.aim.yaw import Mapping, YawLoop, simulated_frame
+from backend.pico import yaw_pid as firmware
+from backend.usb import send_position
 
 
 class CameraPidTests(unittest.TestCase):

@@ -2,8 +2,8 @@
 import unittest
 from unittest.mock import patch
 
-from backend.pico.controller import MAX_AGE_MS, SETTLE_MS, WATCHDOG_MS
-from backend.transport import DryRun, SerialLink
+from backend.ah1.pico.controller import MAX_AGE_MS, SETTLE_MS, WATCHDOG_MS
+from backend.ah1.transport import DryRun, SerialLink
 
 
 class Cable:
@@ -127,7 +127,7 @@ class TransportTests(unittest.TestCase):
 
     def test_stale_after_query_never_sends_press(self):
         self.preload(self.link)
-        with patch("backend.transport.time.monotonic", side_effect=[0., .04]):
+        with patch("backend.ah1.transport.time.monotonic", side_effect=[0., .04]):
             self.assertEqual(self.link.send("PRESS", 0, MAX_AGE_MS - 30), "rejected")
         self.assertEqual(self.cable.lines[-2:], ["Q", "STOP"])
         self.assertEqual(self.device.status(), "returning")
@@ -189,7 +189,7 @@ class TransportTests(unittest.TestCase):
             observed.append(self.link.last_press_sent_s)
         self.cable.after_write = observe
         self.link.press_guard = lambda: self.link.last_press_sent_s is None
-        with patch("backend.transport.time.monotonic", side_effect=[12., 12.01, 12.02, 12.03]):
+        with patch("backend.ah1.transport.time.monotonic", side_effect=[12., 12.01, 12.02, 12.03]):
             self.assertEqual(self.link.send("PRESS", 0, 0), "pressing")
         self.assertEqual(observed, [None, 12.02])
         self.assertEqual(self.link.last_press_sent_s, 12.02)

@@ -3,8 +3,8 @@ import curses
 import unittest
 from unittest.mock import Mock
 from backend.pico.servo_calibration import Servo
-from backend.servo_calibration import Feedback
-from backend.yaw_window import HeldKeys
+from backend.calibration.jog import Feedback
+from backend.calibration.window import HeldKeys
 
 
 class ManualTests(unittest.TestCase):

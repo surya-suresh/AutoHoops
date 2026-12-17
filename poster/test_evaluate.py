@@ -1,4 +1,4 @@
-from backend.hoop_follow import HoopFollow
+from backend.aim.hoop import HoopFollow
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path

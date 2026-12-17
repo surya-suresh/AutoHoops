@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from backend import servo_calibration as cal
+from backend.calibration import jog as cal
 from backend.pico import servo_calibration as device
 from backend.stream import Observation
-from backend.servo_link import JogLink, pico
+from backend.calibration.link import JogLink, pico
 
 
 class PicoYawTests(unittest.TestCase):
@@ -69,7 +69,7 @@ class PicoYawTests(unittest.TestCase):
             self.assertEqual(self.out.call_args_list, [call(1500000), call(0)])
 
     def test_idle_repl_upload_and_stop_even_on_error(self):
-        with patch("serial.Serial") as factory, patch("backend.servo_link.time.sleep"):
+        with patch("serial.Serial") as factory, patch("backend.usb.time.sleep"):
             port = factory.return_value.__enter__.return_value
             port.read.return_value = b"OK"
             port.read_until.side_effect = [b"raw REPL; CTRL-B to exit\r\n>", b"YAW READY\r\n",

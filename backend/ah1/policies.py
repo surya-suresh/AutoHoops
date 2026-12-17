@@ -1,7 +1,7 @@
 """Alternate policies for the simulator and replay controller."""
 import math
 
-from .hoop_follow import CamCycle, tag_observed
+from ..aim.hoop import CamCycle, tag_observed
 
 
 def forecast_x(state, horizon_s):

@@ -77,7 +77,7 @@ Use **S** in `calibrate.py --config config_local.json` to persist the update.
 
 ## Mount and calibrate
 
-1. Print the [three markers](../output/pdf/rig-markers.pdf) at actual size.
+1. Print the [three markers](printables/rig-markers.pdf) at actual size.
    Confirm the 100 mm scale bar. Measure across the outside of the black
    border. IDs 6 and 2 are **40 mm** with 8 mm white margins. ID 7 is
    **36 mm** with 9 mm white margins. Mount one of each ID, flat, as described
@@ -96,7 +96,7 @@ Use **S** in `calibrate.py --config config_local.json` to persist the update.
    | Target | Squares | Inner corners | Ready | Optional override |
    | --- | --- | --- | --- | --- |
    | iPad (`IMG_1417.PNG`) | 9 × 6 | 8 × 5 | 40/40 | `--board 8 5` |
-   | [Printed PDF, page two](../output/pdf/aruco_DICT_4X4_50_id7_36mm.pdf) | 10 × 7 | 9 × 6 | 54/54 | `--board 9 6` |
+   | [Printed PDF, page two](printables/aruco_DICT_4X4_50_id7_36mm.pdf) | 10 × 7 | 9 × 6 | 54/54 | `--board 9 6` |
 
    For **20 × 20 mm** squares, check that five squares span 100 mm in both
    directions. The iPad grid alone spans 180 × 120 mm. Preserve the white

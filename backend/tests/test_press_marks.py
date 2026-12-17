@@ -12,9 +12,9 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from backend import servo_calibration as cal
+from backend.calibration import jog as cal
 from backend.press_marks import review
-from backend.yaw_window import HeldKeys
+from backend.calibration.window import HeldKeys
 
 
 class MarkTests(unittest.TestCase):
@@ -73,7 +73,7 @@ class MarkTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(cal, "OUTPUT", Path(tmp)), \
                 patch.object(cal, "pico", return_value=nullcontext(link)), \
-                patch("backend.yaw_window.JogWindow", return_value=screen), \
+                patch("backend.calibration.window.JogWindow", return_value=screen), \
                 patch.object(cal, "read_frame", side_effect=read), \
                 patch.object(cal, "monotonic", side_effect=lambda: clock[0]), redirect_stdout(io.StringIO()):
             folder = Path(tmp) / "press"

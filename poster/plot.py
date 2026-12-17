@@ -3,7 +3,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-from backend.hoop_follow import CamCycle
+from backend.aim.hoop import CamCycle
 
 NAVY,TEAL,ICE,RED,GRAY='#132d47','#007c79','#92dfd5','#bd382a','#425b72'
 

@@ -2,9 +2,9 @@
 from types import SimpleNamespace
 import unittest
 
-from backend.pico.controller import ARM_LIMIT_MS, HOLD_LIMIT_MS, MAX_AGE_MS, SETTLE_MS
-from backend.pico.hardware import PWMServos
-from backend.transport import DryRun
+from backend.ah1.pico.controller import ARM_LIMIT_MS, HOLD_LIMIT_MS, MAX_AGE_MS, SETTLE_MS
+from backend.ah1.pico.hardware import PWMServos
+from backend.ah1.transport import DryRun
 
 
 class PreloadTests(unittest.TestCase):

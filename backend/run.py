@@ -8,11 +8,11 @@ import time
 
 from .config import (add_pid_options, apply_pid_options, load_config, make_policy,
                      pid_label, vision_config, vision_module)
-from .control import measured_yaw, preload_confirmed
-from .dashboard import dashboard
-from .session import RunLog, Session
+from .ah1.game import measured_yaw, preload_confirmed
+from .ah1.dashboard import dashboard
+from .ah1.session import RunLog, Session
 from .stream import LiveVision, Observation
-from .transport import DryRun, SerialLink
+from .ah1.transport import DryRun, SerialLink
 
 
 def options(argv=None):

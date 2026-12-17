@@ -2,7 +2,7 @@
 
 import curses
 
-from .press_marks import MARKS
+from ..press_marks import MARKS
 
 
 class HeldKeys:
