@@ -27,8 +27,11 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--full-gt", action="store_true", help="also compute masks/depth/visibility (slower)")
     ap.add_argument("--frames", type=int, default=0)
+    ap.add_argument("--mechanism", action="store_true", help="fit the red rig and load its cup")
     a = ap.parse_args()
-    sim = Simulation()
+    sim = Simulation(overrides={"product": {"mechanism": {"enabled": True}}} if a.mechanism else None)
+    if a.mechanism:
+        sim.set_shooting(True)
     gt = {"masks": True, "depth": False} if a.full_gt else {"masks": False, "depth": False}
     cam = SimulatedCamera(a.config, sim=sim, mode=a.mode, ground_truth=gt)
     if a.preset:

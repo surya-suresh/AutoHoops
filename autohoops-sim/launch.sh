@@ -11,14 +11,17 @@
 #   ./launch.sh validate        check rendered masks against projected ground truth
 #   ./launch.sh assets          export the model as GLB files to assets/models
 #   ./launch.sh test            pytest
+#   ./launch.sh check-vision    compare fitted webcam tracks with simulator labels
 #   ./launch.sh check-shot      check scale, timing and mean force on the ball
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 cd "$(dirname "$0")"
 PY=.venv/bin/python
 [[ -x "$PY" ]] || { echo "run ./setup.sh first"; exit 1; }
 cmd="${1:-viewer}"; shift || true
 case "$cmd" in
   viewer)   exec "$PY" -m app.viewer "$@" ;;
+  check-vision) exec "$PY" -m scripts.check_rig_vision "$@" ;;
   check-shot) exec "$PY" -m scripts.check_launch "$@" ;;
   mechanism) exec "$PY" -m app.viewer --mechanism "$@" ;;
   webcam)   exec "$PY" examples/opencv_loop.py "$@" ;;

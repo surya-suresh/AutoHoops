@@ -5,7 +5,8 @@ for every nose (S12 / M15 / L18) and every firing-servo position (fx, fz) on a 1
 the lever returns at once. The separate flight model uses the release event and yaw.
 
 Cam angle: 0 is the nominal release, negative is before it. A shot presses from park (12 deg before first
-contact) to `overtravel` past the release, then turns back while the nose folds past the tab.
+contact) to `overtravel` past the release, then turns back while the nose folds past the tab. A partial
+press can hold the lever during aiming or back out over the same profile while the ball stays seated.
 
 Adjusters (mm) mirror the printed mount: fx / fy / fz move the firing servo (+x toward the player, +z up);
 yx / yy move the yaw servo inside its frame; beam_spacer sets the yaw servo height (more = lower).
@@ -25,7 +26,7 @@ class LauncherState:
     fold_deg: float = 0.0     # nose fold on the way back
     drop_m: float = 0.0       # finger tab pressed down by
     lever_deg: float = 0.0    # lever rotation, positive = pressed
-    phase: str = "parked"     # parked | pressing | returning
+    phase: str = "parked"     # parked | preloading | preloaded | unloading | pressing | returning
     shots: int = 0
     nose: str = "M15"
     adjust: dict = field(default_factory=dict)
@@ -86,6 +87,7 @@ class LauncherMechanism:
 
     def reset(self):
         self.yaw_target = 0.0
+        self._preload_cam = self.park
         self.state = LauncherState(cam_deg=self.park, nose=self.nose, adjust=dict(self.adjust))
         self._update(False)
 
@@ -101,13 +103,33 @@ class LauncherMechanism:
     @property
     def release_delay_s(self):
         """Remaining press time from this cam pose, or None if it cannot release."""
-        if not self.usable or self.state.phase == "returning" or self.state.cam_deg >= self.release:
+        if (not self.usable or self.state.phase in ("preloading", "unloading", "returning")
+                or self.state.cam_deg >= self.release):
             return None
         return (self.release - self.state.cam_deg) / self.rates["press"]
 
+    def preload(self, depth: float) -> bool:
+        """Advance partway through the full stroke, stopping before the cam trips."""
+        if not self.usable or self.state.phase != "parked" or not 0 < depth < 1:
+            return False
+        target = self.park + depth * (self.end - self.park)
+        if not self.contact < target < self.release or self.state.cam_deg > target:
+            return False
+        self._preload_cam = target
+        self.state.phase = "preloading"
+        return True
+
+    def unload(self) -> bool:
+        """Back out before the trip. After separation the ball is already in flight."""
+        st = self.state
+        if st.phase not in ("preloading", "preloaded", "pressing") or st.cam_deg >= self.release:
+            return False
+        st.phase = "unloading"
+        return True
+
     def fire(self) -> bool:
-        """Start a shot. Ignored while one is running."""
-        if self.state.phase != "parked":
+        """Start from park or complete a held preload. Ignore a press during motion."""
+        if self.state.phase not in ("parked", "preloaded"):
             return False
         self.state.phase = "pressing"
         return True
@@ -123,7 +145,11 @@ class LauncherMechanism:
     def step(self, dt: float):
         st = self.state
         st.yaw_deg = self.yaw_after(dt)
-        if st.phase == "pressing":
+        if st.phase == "preloading":
+            st.cam_deg = min(self._preload_cam, st.cam_deg + self.rates["press"] * dt)
+            if st.cam_deg >= self._preload_cam:
+                st.phase = "preloaded"
+        elif st.phase == "pressing":
             before = st.cam_deg
             st.cam_deg = min(self.end, before + self.rates["press"] * dt)
             st.shots += before < self.release <= st.cam_deg
@@ -131,10 +157,12 @@ class LauncherMechanism:
                 st.phase = "returning"
                 # Spend the remainder of a coarse step on the return stroke.
                 dt = max(0, dt - (self.end - before) / self.rates["press"])
-        if st.phase == "returning":
+        if st.phase in ("returning", "unloading"):
             st.cam_deg = max(self.park, st.cam_deg - self.rates["return"] * dt)
             if st.cam_deg <= self.park:
                 st.phase = "parked"
+        # On a cancelled stroke, the nose still bears against the tab. Only
+        # a completed shot folds the nose under the tab during the return.
         self._update(st.phase == "returning")
 
     def _drop_at(self, cam):

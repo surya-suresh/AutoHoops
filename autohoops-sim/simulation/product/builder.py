@@ -52,6 +52,7 @@ class ProductModel:
     hoops: dict[str, HoopInfo] = field(default_factory=dict)
     cup_centers: dict[str, np.ndarray] = field(default_factory=dict)
     textures: dict[str, Path] = field(default_factory=dict)
+    markers: dict[str, dict] = field(default_factory=dict)  # scene node -> printed square
     mechanism: dict | None = None   # loaded mechanism.json when the servos are fitted
 
     def add(self, *a, **k):

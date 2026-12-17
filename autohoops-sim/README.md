@@ -17,7 +17,7 @@ Requires macOS on Apple Silicon and Python 3.12 or 3.13. Run setup from
 
 This creates a shared environment at `autohoops-sim/.venv`, installs the
 simulator and vision dependencies with the simulator's OpenCV 5.1 pin, checks
-the GPU, and runs both test suites. Use this environment for the
+the GPU, and runs the simulator, vision and backend tests. Use this environment for the
 [vision pipeline](../vision_detection/README.md) too.
 
 ## Running
@@ -31,6 +31,9 @@ the GPU, and runs both test suites. Use this environment for the
 ./launch.sh viewer --auto-shoot --masks  # time red-lane shots from the webcam
 ./launch.sh viewer --stream # stream webcam frames to a separate vision process
 ./launch.sh mechanism       # inspect the printed servo rig
+./launch.sh mechanism --vision  # track tag, yaw, cup, lever, rim and ball
+./launch.sh mechanism --practice --masks  # L to launch with the tracking preview
+./launch.sh check-vision    # compare five rendered shots to simulator measurements
 ./launch.sh mechanism --practice  # launch with the rig and a stationary hoop
 ./launch.sh check-shot --mechanism  # include the fitted cam delay
 ./launch.sh webcam          # OpenCV window showing the simulated webcam
@@ -184,21 +187,44 @@ All settings are YAML files in `configs/`:
 
 ## Hoop motion
 
-The default `cam_strokes` mode reproduces the motion measured from video of a
-real unit:
-- a 2.4 s cycle of alternating long and short strokes;
-- each stroke has a slow outbound move and a fast return;
-- the two hoops move as mirror images.
+The default `cam_strokes` loop starts on the red player's right at +34 mm.
+It sweeps left to −27 mm, snaps back past its resting point to +38 mm,
+settles, then makes a shorter sweep to +3 mm and back. The pair takes
+**2.831 seconds** at speed scale 1. The blue side mirrors this motion in
+its own lane frame. Only the red side was measured.
 
-Other modes:
-- `random_strokes`
-- `sinusoidal`
-- `triangle`
-- `constant_speed_bounce`
-- `keyframes` (replay from a CSV)
-- `manual`
+For a frame-by-frame comparison, play one recording's measured lateral
+offsets from its original starting phase. The last sample holds until **Reset**.
 
-Motion is a function of time, so it doesn't depend on frame rate.
+```sh
+./launch.sh mechanism --vision --preset 2 --hoop-replay 1032
+./launch.sh mechanism --vision --preset 2 --hoop-replay 1033
+```
+
+The [motion data](configs/hoop/) contains only timestamps and lateral
+positions in metres. For each 30 fps frame, the white backboard and display
+were located relative to the fixed EastPoint lettering, correcting for camera
+roll using the tower top and for scale using the modeled 84 mm board width.
+The side net obscured the board edge in frames 121, 122 and 376 of IMG_1033
+(zero-based), so those use the display center. These are video estimates.
+
+`cycle.csv` fits the 16 long returns across both clips with a single
+shape-preserving cubic curve. The time offsets below align the two different
+recording starts to the repeating curve. No per-cycle timing correction is
+applied. The motor varies slightly, so the largest differences occur during
+the fast return. Use the replays for the individual cycles.
+
+| Clip | Frames | Loop time offset | Mean absolute error | 95th percentile | Maximum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| IMG_1032 | 550 | −0.544 s | 0.99 mm | 3.14 mm | 15.03 mm |
+| IMG_1033 | 877 | +0.085 s | 1.01 mm | 3.17 mm | 11.69 mm |
+
+Run `./launch.sh test -k motion` to check all samples. In
+`configs/hoop_motion.yaml`, `travel_m` controls the full envelope including
+rebound. Supplying an explicit `strokes` list selects the original ramp
+model. Other modes include `random_strokes`, `sinusoidal`, `triangle`,
+`constant_speed_bounce`, `keyframes` and `manual`. Motion uses elapsed
+simulation time and is independent of the viewer frame rate.
 
 ## Servo launcher drive
 
@@ -225,7 +251,11 @@ the surfaces match the cam tables. This puts the ball center about 3.4 mm
 lower relative to the rim than in the hand-pressed reference. The default
 S12 cam travels from −59° to release at −7° at 150°/s. The resulting
 346.7 ms delay plus 359.6 ms in flight gives **706.2 ms from command
-to rim height**. The yaw at separation sets the flight direction.
+to rim height** from rest. The [backend](../backend/README.md) can pause
+the cam at 60% of the 400 ms stroke and aim with the ball still seated.
+From there the simulated final press takes 106.7 ms to release, giving a
+466 ms prediction horizon. Cancelling before the final press reverses
+the cam from its current position. The yaw at separation sets the flight direction.
 
 The same release velocity is assumed for both configurations. The fitted
 force estimate uses the modeled 11.0 mm tab travel and 7.87 mm ball path.
@@ -252,21 +282,50 @@ excess travel or no release block a simulated ball launch. Run
 setup, CAD nominal pose, nose variants and slot extremes. The script
 reports unusable settings separately from interference in usable ones.
 
-### Yaw marker and webcam placement
+### Three-marker rig and webcam placement
 
-The drive carries an ArUco marker (`DICT_4X4_50`, id 7, 40 mm with a 7 mm quiet zone) on a deck
-bolted to the firing gantry, tilted 35° toward the player. It turns with the launcher, so the
-webcam can measure yaw. In the semantic render it is `aruco_marker` (30) and its quiet zone is
-`aruco_quiet` (31). Its pose in the launcher frame is in `assets/mechanism/mechanism.json` → `marker`.
+Run `./launch.sh mechanism --vision` for the red rig. All three
+[printable tags](../output/pdf/rig-markers.pdf) use DICT_4X4_50. ID 6 sits
+at the center of the inclined court with its printed top facing the player's
+left. ID 2 slides upright with the backboard over the score display. Each
+has a 40 mm black square and an 8 mm white margin. ID 7 turns with the
+launcher deck and has a 36 mm black square and a 9 mm white margin.
+The court and backboard mounts are configured in
+`configs/product.yaml` under `mechanism.reference_markers`. The deck uses
+the exported CAD pose in `assets/mechanism/mechanism.json`.
+Use the [two-tag check](../vision_detection/RIG.md#check-the-court-and-backboard)
+to test a rendered recording. Recordings of the previous ID 9/8 layout
+need the matching older profile.
 
-The fitted assembly uses the oblique `mechanism_pose` in `configs/camera.yaml`
-so the raised marker deck leaves the loaded ball visible near zero yaw.
-The red player view remains available with **2**. Camera overrides take
-precedence. Use `./launch.sh mechanism --auto-shoot` for the simulator's
-existing 1280×720 tracking pipeline with the cam delay included. Its
-cup window is calibrated for the centered launcher. The marker yaw study
-is separate from the automatic controller. A moving hoop can change
-direction during the longer forecast, so a release can still miss.
+The semantic labels are `aruco_marker` (30), `aruco_quiet` (31),
+`aruco_board` (32) and `aruco_court` (33). When enabled, the renderer's
+ground truth includes `markers` keyed by node with world and camera
+transforms and projected black corners, including occluded corners.
+The vision pipeline sees only the rendered image and timestamp.
+
+The elevated `mechanism_pose` in `configs/camera.yaml` keeps the cup visible
+throughout the ±30° sweep. [config_sim.json](../vision_detection/config_sim.json)
+holds its lens calibration, regions of interest and an optional launcher-only
+zero. The inspection camera can move freely. See the
+[webcam guide](../vision_detection/RIG.md) for physical calibration and
+the base, launcher and rim transforms.
+
+The viewer shows measured tag coordinates in camera space, signed yaw,
+occupancy, lever phase and rim motion. A cyan cross marks the cup.
+Press **L** for one cycle or use `./launch.sh mechanism --auto-shoot` to
+wait for a tracked tag, loaded cup at rest and appropriate hoop forecast.
+The forecast includes the cam delay. A moving hoop can reverse during the
+forecast, so a release can still miss.
+
+Run `./launch.sh check-vision --video /tmp/rig.mp4 --log /tmp/rig.json --states /tmp/rig.jsonl`
+to measure five cycles from −30° to +30° with moving hoops. The check feeds
+only images and timestamps to vision, then scores the results against the
+simulated positions, lever motion, release times and ball flight. An observed
+release is the first frame of lever return. Hidden objects can coast briefly
+and those frames do not count as detections. The optional `--states` file
+contains only vision observations for the [backend](../backend/README.md).
+For a closed-loop test, run `autohoops-sim/.venv/bin/python -B -m backend.check_sim --moving`
+from the repository root.
 
 | Script | What it does | Output |
 |---|---|---|

@@ -103,6 +103,11 @@ class RedLaneShot:
         drive = self.drive
         if not drive or self.phase(t) not in ("loaded", "pressing"):
             return
+        if drive.state.phase == "unloading" and self.phase(t) == "pressing":
+            # STOP before the cam trip cancels the pending takeoff. Do this
+            # before advance() can step across the previously scheduled time.
+            self.fired_at = self.pressed_at = None
+            self.attempts -= 1
         if self.phase(t) == "loaded":
             self.fired_at = self.pressed_at = None
             # A program may also start the motor directly through drive.fire().
@@ -266,6 +271,12 @@ class RedLaneShot:
         if abs(self.crossing[0] - self.neutral_rim[0]) > self.clearance:
             return False, "Shot falls outside rim depth"
         ball, hoop, pred = state["ball"], state["hoop"], state["prediction"]
+        if self.drive:
+            launcher = state.get("launcher")
+            if not launcher or launcher["status"] != "tracked":
+                return False, "Waiting for the launcher marker"
+            if launcher["ball_in_cup"] is not True or launcher["lever"] != "rest":
+                return False, "Waiting for a loaded cup at rest"
         if not ball or not ball["observed"]:
             return False, "Waiting for the ball in the cup"
         if not hoop or not hoop["observed"] or not hoop["velocity_ready"] or not pred:

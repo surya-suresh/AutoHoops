@@ -98,6 +98,11 @@ launcher:
 mechanism:
   enabled: false
   sides: [red]              # launchers fitted with the servos
+  # Local in-plane rotation is clockwise facing the print. With the hoop up,
+  # the printed top of ID 6 points left. Match vision_detection/config_rig.json.
+  reference_markers:
+    court: {id: 6, size_m: 0.040, quiet_m: 0.008, rotation_cw_deg: -90, x: 0.155, y: 0.0}
+    backboard: {id: 2, size_m: 0.040, quiet_m: 0.008, rotation_cw_deg: 0, y: 0.0, z: 0.200}
   yaw_rate_deg_s: 120       # servo slew rates used for the animation
   press_rate_deg_s: 150
   return_rate_deg_s: 300

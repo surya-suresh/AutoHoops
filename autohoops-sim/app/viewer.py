@@ -27,6 +27,7 @@ import wgpu
 from imgui_bundle import imgui
 
 from simulation.sim import Simulation
+from simulation.motion import hoop_replay
 from simulation.camera import SimulatedCamera, Recorder
 from simulation.camera_model import CameraModel
 from simulation.ground_truth import draw_overlay, to_jsonable
@@ -46,7 +47,7 @@ PRESETS = {  # name: (position, target)
     "9 Launcher side": ((0.32, -0.46, 0.10), (0.32, 0.0, 0.08)),
 }
 RESOLUTIONS = [(640, 480), (1280, 720), (1920, 1080), (800, 600), (1024, 576)]
-MOTION_MODES = ["cam_strokes", "random_strokes", "sinusoidal", "triangle", "constant_speed_bounce", "manual"]
+MOTION_MODES = ["cam_strokes", "random_strokes", "sinusoidal", "triangle", "constant_speed_bounce", "keyframes", "manual"]
 WB_MODES = ["fixed", "auto", "off"]
 TABLES = list(WOOD_PRESETS.keys())
 
@@ -287,18 +288,21 @@ class Viewer:
             vision_root = ROOT.parent / "vision_detection"
             if str(vision_root) not in sys.path:
                 sys.path.insert(0, str(vision_root))
-            from vision import VisionPipeline, draw
+            from vision import VisionPipeline, draw, launcher_label, rig_config
 
-            config = json.loads((vision_root / "config_sim.json").read_text())
+            if "red" in self.sim.launchers:
+                config = rig_config(simulated=True)
+            else:
+                config = json.loads((vision_root / "config_sim.json").read_text())
+                if self.sim.shot is not None:
+                    config["ball"].update(config["shooting"]["ball"])
+                    config["prediction"].update(config["shooting"]["prediction"])
             if self.sim.shot is not None:
-                config["ball"].update(config["shooting"]["ball"])
-                config["prediction"].update(config["shooting"]["prediction"])
                 config["prediction"]["horizon_s"] = self.sim.shot.forecast_s or 0
-            if self.sim.launchers:
-                for key, values in self.webcam.cfg.get("mechanism_tracking", {}).items():
-                    config[key].update(values)
+            self.preview_on = True
             self.vision_pipeline = VisionPipeline(config)
             self._draw_vision = draw
+            self._launcher_label = launcher_label
         else:
             if self.auto_shooting:
                 self.auto_shooting = False
@@ -487,7 +491,8 @@ class Viewer:
             pw = min(640, W * 0.42)
             ph = pw * self.webcam.height / self.webcam.width
             imgui.set_next_window_pos(imgui.ImVec2(W - pw - 24, 8), imgui.Cond_.first_use_ever)
-            imgui.set_next_window_size(imgui.ImVec2(pw + 16, ph + 146), imgui.Cond_.first_use_ever)
+            panel_height = ph + (210 if "red" in self.sim.launchers else 146)
+            imgui.set_next_window_size(imgui.ImVec2(pw + 16, panel_height), imgui.Cond_.first_use_ever)
             imgui.begin("Webcam preview (simulated USB camera)")
             avail = imgui.get_content_region_avail().x
             imgui.image(self.preview_ref, imgui.ImVec2(avail, avail * self.webcam.height / self.webcam.width))
@@ -518,9 +523,26 @@ class Viewer:
                         track = self.vision_state[target]
                         labels.append(f"{target.title()} {'tracked' if track and track['observed'] else 'searching'}")
                     imgui.text("   ".join(labels))
+                    launcher = self.vision_state.get("launcher")
+                    if launcher is not None:
+                        imgui.text(self._launcher_label(launcher))
+                        rig = self.vision_state.get("rig")
+                        if rig:
+                            label = f"Rig {rig['status']}   tags {', '.join(rig['corners_px']) or 'missing'}"
+                            if rig["hoop_offset_m"] is not None:
+                                label += f"   rail {rig['hoop_offset_m'] * 1000:+.1f} mm"
+                            imgui.text(label)
+                        hoop = self.vision_state["hoop"]
+                        if hoop:
+                            imgui.text(f"Rim ({hoop['x_px']:.1f}, {hoop['y_px']:.1f}) px   "
+                                       f"Velocity ({hoop['vx_px_s']:+.0f}, {hoop['vy_px_s']:+.0f}) px/s")
+                        if launcher["marker_camera_m"] is not None:
+                            x, y, z = np.array(launcher["marker_camera_m"]) * 1000
+                            imgui.text(f"Tag ({x:.1f}, {y:.1f}, {z:.1f}) mm   "
+                                       f"Fit {launcher['marker_error_px']:.2f} px")
             imgui.end()
             if self.show_vision_masks and self.vision_masks is not None:
-                self._gui_vision_masks(W - pw - 24, ph + 162, pw)
+                self._gui_vision_masks(W - pw - 24, panel_height + 16, pw)
 
     def _gui_vision_masks(self, x, y, width):
         aspect = self.vision_mask_tex.size[1] / self.vision_mask_tex.size[0]
@@ -561,6 +583,8 @@ class Viewer:
             changed, enabled = imgui.checkbox("Manual shots", s.shot is not None)
             if changed:
                 s.set_shooting(enabled)
+                if self.vision_pipeline is not None:
+                    self.set_vision_tracking(True)
                 self._update_arc()
         if s.shot is not None:
             self._gui_shot(s.shot)
@@ -574,10 +598,13 @@ class Viewer:
         if ch:
             mc["speed_scale"] = v
             s.set_motion_config(mc)
-        ch, v = imgui.slider_float("travel (mm)", float(mc.get("travel_m", 0.06)) * 1000, 5, 88, "%.1f")
-        if ch:
-            mc["travel_m"] = v / 1000
-            s.set_motion_config(mc)
+        if s.motion.mode == "keyframes":
+            imgui.text(f"Recorded motion   {mc['keyframes'].get('csv', 'inline points')}")
+        else:
+            ch, v = imgui.slider_float("travel (mm)", s.motion.travel * 1000, 5, 88, "%.1f")
+            if ch:
+                mc["travel_m"] = v / 1000
+                s.set_motion_config(mc)
         ch, v = imgui.input_int("motion seed", int(mc.get("seed", 0)))
         if ch:
             mc["seed"] = v
@@ -976,11 +1003,12 @@ def main(argv=None):
     ap.add_argument("--camera", default="configs/camera.yaml")
     ap.add_argument("--size", default="1600x960")
     ap.add_argument("--stream", action="store_true", help="publish webcam frames to shared memory 'autohoops_cam'")
-    ap.add_argument("--vision", action="store_true", help="track the red rim and orange ball in the webcam preview")
+    ap.add_argument("--vision", action="store_true", help="track rim, ball and fitted red launcher in the webcam preview")
     ap.add_argument("--masks", action="store_true", help="start vision tracking and show both detector masks")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--auto-shoot", action="store_true", help="use webcam tracking to time shots from the simulated red cup")
     mode.add_argument("--practice", action="store_true", help="inspect a centered red-lane shot in slow motion, L to launch")
+    ap.add_argument("--hoop-replay", choices=("1032", "1033"), help="replay the measured hoop offsets from one recording")
     ap.add_argument("--screenshot", default=None, help="render offscreen and save a screenshot of the full UI, then exit")
     ap.add_argument("--preset", choices=list("123456789"), help="initial inspection view preset number")
     ap.add_argument("--overlay", action="store_true", help="start with the GT overlay enabled")
@@ -989,8 +1017,12 @@ def main(argv=None):
     ap.add_argument("--yaw", type=float, default=0.0, help="with --mechanism: launcher yaw in degrees")
     ap.add_argument("--run-seconds", type=float, default=0, help="close the window after N seconds (smoke tests)")
     a = ap.parse_args(argv)
+    if a.practice and a.hoop_replay:
+        ap.error("--practice centers the hoop and cannot be used with --hoop-replay")
     w, h = map(int, a.size.lower().split("x"))
     v = Viewer((w, h), offscreen=a.screenshot is not None, quality=a.quality, camera_config=a.camera, stream=a.stream, mechanism=a.mechanism)
+    if a.hoop_replay:
+        v.sim.set_motion_config({**v.sim.motion_cfg, **hoop_replay(a.hoop_replay)}, keep_time=False)
     if a.practice:
         v.start_practice()
     elif "red" in v.sim.launchers:

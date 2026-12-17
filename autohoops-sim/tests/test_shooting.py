@@ -82,14 +82,22 @@ def test_viewer_releases_from_rendered_observations():
         for _ in range(9):
             viewer._capture()
             sim.step(0.10)
-        # At 10 Hz the third observation comes 200 ms into the stroke.
-        # The old 300 ms flight fit. The longer shot now clips the moving rim.
-        assert (shot.attempts, shot.makes, shot.contact) == (1, 0, "rim")
+        # The measured long sweep still leaves clearance at the 10 Hz release.
+        assert (shot.attempts, shot.makes, shot.contact) == (1, 1, None)
         sim.reset()
         for _ in range(24):
             viewer._capture()
             sim.step(1 / 30)
         assert (shot.attempts, shot.makes) == (1, 1)
+
+        # Keep the original 10 Hz rim-contact case as a custom faster stroke.
+        sim.set_motion_config(dict(sim.motion_cfg, center_m=0, travel_m=.060, home_side="left",
+                                   strokes=[dict(amplitude=1., out=.80, hold=.06, back=.16, dwell=.18)]))
+        sim.reset()
+        for _ in range(9):
+            viewer._capture()
+            sim.step(.10)
+        assert (shot.attempts, shot.makes, shot.contact) == (1, 0, "rim")
         viewer.set_vision_tracking(False)
         assert sim.shot is None
         assert np.allclose(sim.renderer.nodes["ball_00"].local.position,

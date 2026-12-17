@@ -1,6 +1,35 @@
 """Timestamp-aware alpha-beta tracking and a diagnostic sinusoidal hoop fit."""
 from collections import deque
+import math
 import numpy as np
+
+
+class MeasuredRate:
+    """Slope of fresh positions over a short window on the capture clock."""
+    def __init__(self, window_s, max_gap_s):
+        if not (0 < window_s < math.inf and 0 < max_gap_s < math.inf):
+            raise ValueError('Rate window and maximum observation gap must be positive and finite')
+        self.window = window_s
+        self.max_gap = max_gap_s
+        self.samples = deque()
+
+    def update(self, t, value):
+        if value is None or not math.isfinite(value) or not math.isfinite(t):
+            self.samples.clear()
+            return None
+        if self.samples and not 0 < t - self.samples[-1][0] <= self.max_gap:
+            self.samples.clear()
+        self.samples.append((t, value))
+        while t - self.samples[0][0] > self.window + 1e-9:
+            self.samples.popleft()
+        if len(self.samples) < 3:
+            return None
+        # Center the small time differences before fitting to avoid precision
+        # loss when the host's monotonic clock has been running for days.
+        avg_dt = sum(ts - t for ts, _ in self.samples) / len(self.samples)
+        denom = sum((ts - t - avg_dt)**2 for ts, _ in self.samples)
+        return float(sum((ts - t - avg_dt) * (x - value) for ts, x in self.samples) / denom)
+
 
 class Tracker:
     def __init__(self,cfg):
@@ -45,6 +74,11 @@ class HoopModel:
             self.history.append((t,measurement['x_px']))
         while self.history and t-self.history[0][0]>self.cfg['history_s']:
             self.history.popleft()
+        # The measured cam policy estimates phase independently. Keep the
+        # observation history for velocity prediction without the period scan.
+        if not self.cfg.get('fit_sinusoid', True):
+            self.fit = None
+            return
         if t-self.last_fit<self.cfg['fit_interval_s']: return
         self.last_fit=t; self.fit=None
         if len(self.history)<20: return

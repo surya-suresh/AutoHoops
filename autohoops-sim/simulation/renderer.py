@@ -46,7 +46,7 @@ SEMANTIC_IDS = {
     "launcher": 5, "ball": 6, "clutter": 7, "occluder": 8, "mechanism": 9,
     "backboard_red": 10, "rim_red": 11, "net_red": 12, "hoop_other_red": 13,
     "backboard_blue": 20, "rim_blue": 21, "net_blue": 22, "hoop_other_blue": 23,
-    "aruco_marker": 30, "aruco_quiet": 31,
+    "aruco_marker": 30, "aruco_quiet": 31, "aruco_board": 32, "aruco_court": 33,
 }
 
 

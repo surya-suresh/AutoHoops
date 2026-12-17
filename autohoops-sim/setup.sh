@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-time setup on macOS (Apple Silicon). Installs sim and vision dependencies
-# into a shared .venv and runs both test suites.
+# into a shared .venv and runs simulator, vision and backend tests.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -45,8 +45,8 @@ PY
 echo "== simulator tests"
 "$PY" -m pytest -q tests
 
-echo "== vision tests"
-(cd ../vision_detection && "$PY" -B -m unittest discover -s tests -v)
+echo "== backend, vision and forecast tests"
+../verify.sh
 
 echo
 echo "Setup complete.  Start the viewer with:  ./launch.sh"

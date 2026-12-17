@@ -3,15 +3,52 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 import cv2,numpy as np
-from detection import detect
+from detection import detect, color_mask
 from tracking import Tracker,HoopModel
-from vision import VisionPipeline, main
+from vision import VisionPipeline, main, rig_config
 from synthetic import frame_at,scene
 from shot import ShotEstimator
 from calibrate import sample_hsv
 CFG=json.loads((Path(__file__).resolve().parents[1]/'config.json').read_text())
 
 class VisionTests(unittest.TestCase):
+    def test_tag_reanchors_rim_away_from_larger_red_object(self):
+        cfg = rig_config()
+        cfg['camera'].update(width=1280, height=720)
+        pipe = VisionPipeline(cfg)
+        pipe.launcher = Mock(rig={'rim_px': None})
+        pipe.launcher.update.return_value = None
+        frame = np.full((720, 1280, 3), 255, np.uint8)
+        cv2.circle(frame, (850, 600), 85, (0, 0, 255), -1)
+        cv2.circle(frame, (550, 190), 45, (0, 0, 255), -1)
+        self.assertAlmostEqual(pipe.process(frame, 0.)[0]['hoop']['x_px'], 850., delta=1.)
+        pipe.launcher.rig['rim_px'] = [550., 190.]
+        self.assertAlmostEqual(pipe.process(frame, .03)[0]['hoop']['x_px'], 550., delta=1.)
+        pipe.launcher.rig['rim_px'] = None
+        self.assertAlmostEqual(pipe.process(frame, .06)[0]['hoop']['x_px'], 550., delta=1.)
+
+    def test_roi_matches_full_mask_at_frame_and_crop_boundaries(self):
+        rng = np.random.default_rng(324)
+        hsv = np.zeros((90, 140, 3), np.uint8)
+        hsv[:, :, 0] = rng.choice([0, 90, 175], hsv.shape[:2])
+        hsv[:, :, 1:] = 255
+        cfg = dict(CFG['hoop'], hsv_low=[170,100,100], hsv_high=[8,255,255], roi=None)
+        full = color_mask(hsv, cfg)
+        for x, y, w, h in [(0, 0, 33, 17), (20, 30, 120, 60), (6, 3, 76, 30)]:
+            expected = np.zeros_like(full)
+            expected[y:y+h, x:x+w] = full[y:y+h, x:x+w]
+            np.testing.assert_array_equal(color_mask(hsv, dict(cfg, roi=[x, y, w, h])), expected)
+
+    def test_skip_period_scan_retains_velocity_prediction(self):
+        model = HoopModel(dict(CFG['prediction'], fit_sinusoid=False, velocity_fit_s=.2))
+        with patch('tracking.np.linalg.lstsq', side_effect=AssertionError('unexpected fit')):
+            for i in range(120):
+                model.update(i/60, {'x_px': i})
+        state = dict(observed=True, velocity_ready=True)
+        p = model.predict(119/60, .2, state)
+        self.assertEqual(p['method'], 'constant_velocity')
+        self.assertAlmostEqual(p['x_px'], 131)
+
     def test_detection(self):
         h,b=scene(4.5); hsv=cv2.cvtColor(frame_at(4.5),cv2.COLOR_BGR2HSV)
         for key,truth in [('hoop',h),('ball',b)]:
