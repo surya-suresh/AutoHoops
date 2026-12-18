@@ -11,8 +11,6 @@ class Detection:
     x: float
     y: float
     radius: float
-    area: float
-    circularity: float
 
 
 def hsv_mask(hsv, cfg):
@@ -54,7 +52,7 @@ def detect(hsv, cfg, expected=None, *, background=None):
         mask = cv2.subtract(mask, background)
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, None)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    candidates = []
+    best, best_score = None, -np.inf
     ox,oy = cfg.get('offset_px',[0,0])
     for c in contours:
         area = cv2.contourArea(c)
@@ -67,13 +65,17 @@ def detect(hsv, cfg, expected=None, *, background=None):
         m = cv2.moments(c)
         if not m['m00']: continue
         x,y = m['m10']/m['m00']+ox, m['m01']/m['m00']+oy
-        _, radius = cv2.minEnclosingCircle(c)
-        d = Detection(float(x),float(y),float(radius),float(area),float(circ))
         if expected is not None:
             dist = float(np.linalg.norm(np.array([x,y])-expected))
             if dist > cfg['gate_px']: continue
             score = circ - dist/cfg['gate_px']  # prefer plausible nearby blobs
         else:
             score = area*circ  # initialization: isolate object with ROI/color
-        candidates.append((score,d))
-    return (max(candidates,key=lambda p:p[0])[1] if candidates else None),mask
+        if score > best_score:
+            best_score = score
+            best = (x, y, c)
+    if best is None:
+        return None, mask
+    x, y, contour = best
+    _, radius = cv2.minEnclosingCircle(contour)
+    return Detection(float(x), float(y), float(radius)), mask

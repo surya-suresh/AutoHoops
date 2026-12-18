@@ -445,17 +445,17 @@ def _build_hoop(M, P, side, lane, x_face, lane_matrix):
     dth = np.pi / ncol
     band = npar["bottom_band"]
     s_end = 1 - band / Hn
+    ss = np.linspace(0, s_end, 12)
+    section = G.circle_section(bar / 2, 6)
     for k in range(ncol):
         th0 = 2 * np.pi * k / ncol
         for sgn in (1, -1):
-            ss = np.linspace(0, s_end, 12)
             pts = np.array([cone_pt(th0 + sgn * dth * nrow * s / s_end, s) for s in ss])
-            bars.append(G.sweep(pts, G.circle_section(bar / 2, 6), caps=True))
+            bars.append(G.sweep(pts, section, caps=True))
     # bottom band ring
     zb = -Hn
     band_prof = [(Rb - 0.0007, zb), (Rb + 0.0007, zb), (Rb + 0.0007, zb + band), (Rb - 0.0007, zb + band), (Rb - 0.0007, zb)]
-    bars.append(G.flat(G.lathe(band_prof, 64)) if False else G.lathe(band_prof, 64))
-    # mid ring for rigidity (seen in photos as the diamond intersections)
+    bars.append(G.lathe(band_prof, 64))
     net = G.merge(bars)
     M.add(f"net_{side}", group, T(rim_x, 0, rim_top), net, color, semantic="net")
 

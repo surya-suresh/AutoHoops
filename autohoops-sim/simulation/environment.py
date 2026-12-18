@@ -205,7 +205,7 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
     # clutter
     cl_cfg = cfg.get("clutter", {})
     if cl_cfg.get("enabled", False):
-        _add_clutter(parts, mats, tex, cl_cfg, tb, rng)
+        _add_clutter(parts, mats, cl_cfg, tb, rng)
 
     # occluders
     for i, oc in enumerate(cfg.get("occluders", []) or []):
@@ -249,7 +249,7 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
     return EnvironmentModel(parts, lights, tex, mats, env_params, cfg)
 
 
-def _add_clutter(parts, mats, tex, cc, tb, rng):
+def _add_clutter(parts, mats, cc, tb, rng):
     """A few ordinary desk objects placed away from the product's lanes."""
     tl, td = tb["length"], tb["depth"]
     items = cc.get("items", ["book", "mug", "box", "laptop", "pencil_cup"])

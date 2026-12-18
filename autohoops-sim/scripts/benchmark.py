@@ -67,7 +67,6 @@ def bench_realtime(sim, seconds=5.0, gt=False):
     lat, age = [], []
     t_start = time.perf_counter()
     n = 0
-    w0 = None
     while time.perf_counter() - t_start < seconds:
         t0 = time.perf_counter()
         cam.read()

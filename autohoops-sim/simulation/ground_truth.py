@@ -68,7 +68,7 @@ class GroundTruth:
     def keypoints_carriage(self, side):
         h = self.sim.product.hoops[side]
         c = h.rim_center_c
-        Ro, Ri, bh = h.rim_outer_radius, h.rim_inner_radius, h.rim_band_height
+        Ro, bh = h.rim_outer_radius, h.rim_band_height
         bmin, bmax = h.board_box_c
         xf = bmax[0]  # board front face
         P = self.sim.product_cfg["hoop"]
@@ -127,7 +127,6 @@ class GroundTruth:
                 depth: np.ndarray | None = None, rim_stats: dict | None = None) -> dict:
         sim = self.sim
         W, H = cam.width, cam.height
-        R_cw = cam.R_wc.T
         gt = {
             "frame_index": int(frame_index),
             "timestamp_s": float(timestamp_s),

@@ -19,10 +19,14 @@ def square(size):
     return size / 2 * np.array([[-1., 1, 0], [1, 1, 0], [1, -1, 0], [-1, -1, 0]])
 
 
+def valid_intrinsics(K, dist):
+    return (K.shape == (3, 3) and dist.size in (4, 5, 8, 12, 14)
+            and min(K[0, 0], K[1, 1]) > 0 and np.isfinite(K).all() and np.isfinite(dist).all())
+
+
 def measure_tag(square, corners, K, dist, max_error):
     """Independent pose check without assuming the distance between mounts."""
-    if (K.shape != (3, 3) or dist.size not in (4, 5, 8, 12, 14)
-            or min(K[0, 0], K[1, 1]) <= 0 or not np.isfinite(K).all() or not np.isfinite(dist).all()):
+    if not valid_intrinsics(K, dist):
         return None, None
     ok, r, t = cv2.solvePnP(square, corners, K, dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
     if not ok:
@@ -144,8 +148,7 @@ class RigLayout:
             return result
         K = np.asarray(self.camera.get('matrix', []), float)
         dist = np.asarray(self.camera.get('distortion', []), float).ravel()
-        if (K.shape != (3, 3) or dist.size not in (4, 5, 8, 12, 14) or
-                min(K[0, 0], K[1, 1]) <= 0 or not np.isfinite(K).all() or not np.isfinite(dist).all()):
+        if not valid_intrinsics(K, dist):
             result['status'] = 'uncalibrated'
             return result
         # share only this frame's court pose. each fit updates its own copy.

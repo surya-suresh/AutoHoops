@@ -54,7 +54,7 @@ def _text_centered(img: Image.Image, text, center, width_px, color, font_cands, 
 # court graphic (one lane). Image x = lateral (left->right as seen by the
 # player at the launcher), image y = from tower (top) to launcher (bottom).
 
-def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint", style="photo") -> Image.Image:
+def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint") -> Image.Image:
     rng = np.random.default_rng(seed)
     W, H = px_w, px_h
     base = np.zeros((H, W, 3), np.float32)

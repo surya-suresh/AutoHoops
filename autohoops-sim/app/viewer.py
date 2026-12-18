@@ -110,12 +110,10 @@ class Viewer:
         self.fps_hist = []
         self.webcam_dt_hist = []
         self.last_capture_t = -1e9
-        self.frame_img = None
         self.preview_tex = None
         self.preview_ref = None
         self.recorder = None
         self.status = ""
-        self.env_seed = 0
         self.rand_seed = 0
         self.rand_preset = 0
         self.light_scale = {"ambient": 1.0, "ceiling": 1.0, "window": 1.0}
@@ -420,7 +418,6 @@ class Viewer:
             img = draw_overlay(img, gt, show_mask=self.preview_masks)
         if self.vision_state is not None:
             img = self._draw_vision(img.copy(), self.vision_state, show_diagnostics=False)
-        self.frame_img = img
         self._update_gt_markers(gt)
         self.webcam_dt_hist = (self.webcam_dt_hist + [time.perf_counter() - t0])[-30:]
         self._upload_preview(img)

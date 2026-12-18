@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 
 from detection import Detection, hsv_mask
-from markers import MarkerDetector, RigLayout, measure_tag, mount, rotation_axes, square, tag_pose
+from markers import MarkerDetector, RigLayout, measure_tag, mount, rotation_axes, square, tag_pose, valid_intrinsics
 from tracking import MeasuredRate
 
 
@@ -79,9 +79,7 @@ class RigPose:
             self.R, self.pivot = T[:3, :3], T[:3, 3]
             return
         q = np.asarray(marker['zero_corners_px'], float)
-        if (self.K.shape != (3, 3) or self.dist.size not in (4, 5, 8, 12, 14)
-                or q.shape != (4, 2) or min(self.K[0, 0], self.K[1, 1]) <= 0
-                or not all(np.isfinite(a).all() for a in [self.K, self.dist, q])):
+        if not valid_intrinsics(self.K, self.dist) or q.shape != (4, 2) or not np.isfinite(q).all():
             raise ValueError('Invalid rig camera calibration or zero reference')
         ok, rv, tv = cv2.solvePnP(paper, q, self.K, self.dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
         if not ok or tv[2, 0] <= 0:
@@ -296,7 +294,7 @@ def near_cup_ball(frame, hsv, pose, yaw, orange_cfg):
     if scores[best] == 0 or strength[best] < 90:
         return None
     cx, cy = centers[best] + [x, y]
-    return Detection(float(cx), float(cy), float(radius), float(np.pi * radius**2), 1.)
+    return Detection(float(cx), float(cy), float(radius))
 
 
 def _validate_thresholds(marker):
@@ -368,7 +366,7 @@ class LauncherTracker:
         x, y = self.pose.project(point[None], yaw)[0]
         depth = (self.pose.R @ rotation([0, 0, 1], yaw) @ point + self.pose.pivot)[2]
         radius = BALL_R * self.pose.K[0, 0] / depth
-        return Detection(float(x), float(y), float(radius), float(np.pi * radius**2), 1.)
+        return Detection(float(x), float(y), float(radius))
 
     def phase(self, angle, t):
         # release is one observed transition. Never infer it across a dropout.

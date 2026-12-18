@@ -33,9 +33,6 @@ class SimulatedCamera:
         if sim is None:
             from .sim import Simulation
             sim = Simulation(quality=quality, seed=seed, **(simulation_kwargs or {}))
-            self._owns_sim = True
-        else:
-            self._owns_sim = False
         self.sim = sim
         self.cfg = load_yaml(config)
         rig_pose = self.cfg.pop("mechanism_pose", None)

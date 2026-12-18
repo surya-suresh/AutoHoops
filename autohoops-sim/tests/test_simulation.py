@@ -82,3 +82,16 @@ def test_camera_pose_recording_and_export(sim, tmp_path):
     out = camera.export_sequence(tmp_path / "sequence", 1, depth=True)
     for folder in ("images", "masks", "depth"):
         assert len(list((out / folder).glob("*.png"))) == 1
+
+
+def test_label_pass_restores_scene_on_render_failure(sim):
+    from unittest.mock import Mock
+    import pygfx as gfx
+
+    renderer = sim.renderer
+    meshes = [(obj, obj.material, obj.visible) for obj in renderer.nodes.values() if isinstance(obj, gfx.Mesh)]
+    target = Mock()
+    target.render.side_effect = RuntimeError("render failed")
+    with pytest.raises(RuntimeError, match="render failed"):
+        renderer._render_labels(target, None, only={1, 2})
+    assert all(obj.material is material and obj.visible == visible for obj, material, visible in meshes)
