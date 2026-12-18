@@ -36,7 +36,7 @@ DEFAULT_NAME = "autohoops_cam"
 
 
 def _untrack(shm):
-    # Python < 3.13: stop the resource tracker from unlinking segments we only attached to
+    # for Python < 3.13: stop the resource tracker from unlinking segments we only attached to
     try:
         from multiprocessing import resource_tracker
         resource_tracker.unregister(shm._name, "shared_memory")

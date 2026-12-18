@@ -61,7 +61,6 @@ class CameraModel:
     pixel_size_um: float = 3.0  # physical pixel pitch (sensor model), used for mm reporting
     fps: float = 30.0
 
-    # ------------------------------------------------------------------ build
     @classmethod
     def from_config(cls, cfg: dict) -> "CameraModel":
         res = cfg.get("resolution", [1280, 720])
@@ -140,7 +139,6 @@ class CameraModel:
     def ypr(self):
         return ypr_from_rotation(self.R_wc)
 
-    # ------------------------------------------------------------- matrices
     @property
     def K(self):
         return np.array([[self.fx, 0, self.cx], [0, self.fy, self.cy], [0, 0, 1.0]])
@@ -199,7 +197,6 @@ class CameraModel:
     def copy(self):
         return self.with_resolution(self.width, self.height)
 
-    # ------------------------------------------------------------ projection
     def world_to_cam(self, Xw):
         Xw = np.atleast_2d(np.asarray(Xw, float))
         return (Xw - self.position) @ self.R_wc
@@ -263,7 +260,6 @@ class CameraModel:
         np.seterr(**old_err)
         return np.stack([x, y], 1)
 
-    # ----------------------------------------------------- render planning
     def opengl_projection(self, W=None, H=None, K=None):
         """Off-axis OpenGL/WebGPU projection (depth range 0..1) reproducing K exactly."""
         W = W or self.width

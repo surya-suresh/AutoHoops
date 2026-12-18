@@ -27,8 +27,8 @@ class YawFilter:
             self.P = np.diag([self.noise, 60.**2])
         else:
             dt = t - self.time
-            # A critically damped position response about the delayed setpoint.
-            # Without a command (camera preview), use constant velocity.
+            # a critically damped position response about the delayed setpoint.
+            # without a command (camera preview), use constant velocity.
             while len(self.commands) > 1 and self.commands[1][0] <= t - self.delay:
                 self.commands.popleft()
             driven = self.commands and self.commands[0][0] <= t - self.delay

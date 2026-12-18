@@ -13,7 +13,7 @@ from .product.builder import ProductModel, Part
 from .environment import EnvironmentModel, srgb_to_linear
 from .camera_model import CameraModel
 
-# ------------------------------------------------------------------ globals
+# globals
 _SHADOW_MAP_SIZE = [2048]
 try:  # float32 targets are used for exact ID / depth ground-truth passes
     import pygfx.renderers.wgpu as _gw
@@ -39,7 +39,7 @@ def set_shadow_map_size(n: int):
         cls._ah_patched = True
 
 
-# Semantic class ids used by the segmentation mask
+# semantic class ids used by the segmentation mask
 SEMANTIC_IDS = {
     "background": 0, "environment": 1, "table": 2, "product": 3, "side_net": 4,
     "launcher": 5, "ball": 6, "clutter": 7, "occluder": 8, "mechanism": 9,
@@ -104,7 +104,6 @@ class SimRenderer:
         self._build_environment(env)
         self._id_materials = {}
 
-    # ------------------------------------------------------------ materials
     def _texture(self, key, path_or_img, srgb=True):
         if key not in self._textures:
             img = path_or_img if isinstance(path_or_img, Image.Image) else Image.open(path_or_img)
@@ -133,7 +132,6 @@ class SimRenderer:
     def material(self, key):
         return self._materials[key]
 
-    # ---------------------------------------------------------------- build
     def _add_parts(self, parts, root_parent, mat_lookup):
         for p in parts:
             if p.mesh is None:
@@ -243,12 +241,11 @@ class SimRenderer:
     def _env_map_params_changed(self, env):
         return True
 
-    # ------------------------------------------------------------- env map
     def _build_env_map(self, size=128):
         """Analytic indoor environment cube map (walls, ceiling panel, window, floor)."""
         ep = self.env.env_params
         faces = []
-        # Cube face directions (WebGPU/D3D convention): +X, -X, +Y, -Y, +Z, -Z, in a Y-up cube space.
+        # cube face directions (WebGPU/D3D convention): +X, -X, +Y, -Y, +Z, -Z, in a Y-up cube space.
         a = (np.arange(size) + 0.5) / size * 2 - 1
         U, V = np.meshgrid(a, a)
         dirs = [
@@ -279,7 +276,6 @@ class SimRenderer:
         data = np.stack(faces, 0)
         self._env_map = gfx.Texture(data, dim=2, size=(size, size, 6), generate_mipmaps=True, colorspace="physical")
 
-    # ------------------------------------------------------------- dynamic
     def set_ball_position(self, position):
         ball = self.nodes["ball_00"]
         ball.visible = position is not None
@@ -334,7 +330,6 @@ class SimRenderer:
         if name in self.nodes:
             self.nodes[name].visible = visible
 
-    # ---------------------------------------------------------------- render
     def _target(self, W, H, ssaa, precision):
         key = (W, H, ssaa, precision)
         if key not in self._targets:
@@ -361,7 +356,6 @@ class SimRenderer:
             img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
         return img
 
-    # --------------------------------------------------------- ground truth
     def _id_color(self, obj_name):
         p = self.parts.get(obj_name)
         sem = p.semantic if p else "product"

@@ -14,8 +14,8 @@ from .station import CameraPause
 
 
 def run(rows, cfg, model):
-    # Same recorded rail measurements, with synthetic launcher, spring and cup.
-    # No red rim input, camera/USB processing lag or yaw noise.
+    # same recorded rail measurements, with synthetic launcher, spring and cup.
+    # no red rim input, camera/USB processing lag or yaw noise.
     session = Replay(cfg)
     station = session.station
     yaw = session.port.device.yaw
@@ -28,7 +28,7 @@ def run(rows, cfg, model):
     for i, row in enumerate(rows):
         t = row["t_s"]
         if model == "configured":
-            # Critically damped response to the delayed Pico output, at 5 ms steps.
+            # critically damped response to the delayed Pico output, at 5 ms steps.
             while prev < t:
                 dt = min(.005, t - prev)
                 session.port.device.tick(round(prev * 1000))
@@ -43,7 +43,7 @@ def run(rows, cfg, model):
                 velocity = decay * (-w*w*dt*x + (1 - w*dt)*velocity)
                 prev += dt
         else:
-            # Sensitivity check with a first-order 100 ms response at frame rate.
+            # sensitivity check with a first-order 100 ms response at frame rate.
             session.port.device.tick(round(t * 1000))
             if yaw.applied is not None:
                 target = station.yaw.mapping.angle(yaw.applied)

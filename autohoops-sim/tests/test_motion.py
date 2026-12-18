@@ -73,7 +73,7 @@ def test_measured_cam_direction_rebound_and_wrap(cfg):
 
 @pytest.mark.parametrize("clip,frames,phase", [("1032", 550, -.544), ("1033", 877, .085)])
 def test_cam_matches_recordings_and_exact_replay(cfg, clip, frames, phase):
-    # One start-time adjustment per recording, with no per-stroke retiming.
+    # one start-time adjustment per recording, with no per-stroke retiming.
     t, observed = np.loadtxt(CONFIG_DIR / "hoop" / f"IMG_{clip}.csv", delimiter=",", skiprows=1).T
     assert len(t) == frames
     np.testing.assert_allclose(t, np.arange(frames) / 30, atol=1e-8)

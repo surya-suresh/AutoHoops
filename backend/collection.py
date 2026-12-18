@@ -80,7 +80,7 @@ class Collection:
             self.events.writerow([shot,now,LABELS[key]])
 
     def record(self, s, item, start):
-        # Heartbeat-only rows reuse a frame and have no new observation.
+        # heartbeat-only rows reuse a frame and have no new observation.
         if item.index == self.last or s.camera_wait:
             return
         self.last = item.index

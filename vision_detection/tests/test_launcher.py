@@ -82,7 +82,7 @@ class RigTests(unittest.TestCase):
         pipeline = VisionPipeline(rig_config(simulated=True))
         self.assertIsNone(VisionPipeline(rig_config()).launcher.pose)
         hsv = np.zeros((720, 1280, 3), np.uint8)
-        # A larger stationary ball must not take over the moving ball track.
+        # a larger stationary ball must not take over the moving ball track.
         cv2.circle(hsv, (550, 460), 24, (13, 210, 240), -1)
         empty = dict(ball_in_cup=False)
         self.assertIsNone(pipeline._track_ball(hsv, empty, 0)[0])
@@ -107,7 +107,7 @@ class RigTests(unittest.TestCase):
             x = 400 + 4 * i
             cv2.rectangle(image, (x-70, 60), (x+70, 220), (240, 240, 240), -1)
             cv2.rectangle(image, (x-40, 200), (x+40, 276), (0, 0, 240), -1)
-            # Alternate shallow and steep views. The middle of the red band
+            # alternate shallow and steep views. The middle of the red band
             # sits about four pixels below the top plane of the rim.
             cv2.ellipse(image, (x, 204), (48, 27 if i % 2 else 10), 0, 0, 360, (0, 0, 240), 6)
             state, _ = pipeline.process(image, i / 30)
@@ -134,7 +134,7 @@ class RigTests(unittest.TestCase):
             hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
             return read_lever(image, hsv, pose, 0, cfg['ball'])
 
-        # An orange object outside the cup is insufficient evidence.
+        # an orange object outside the cup is insufficient evidence.
         cv2.circle(frame, (300, 400), 22, (30, 125, 245), -1)
         self.assertEqual(measure(), (None, None, None))
         for angle in (0, 1, 3, 7):
@@ -145,7 +145,7 @@ class RigTests(unittest.TestCase):
             cv2.fillConvexPoly(frame, cv2.convexHull(np.rint(outline).astype(np.int32)),
                                (0, 0, 245))
             self.assertEqual(measure()[:2], (False, angle))
-            # At row 589 the lower edge at full travel is partially
+            # at row 589 the lower edge at full travel is partially
             # cropped, but the cup and most of both lip edges are visible.
             self.assertEqual(measure(frame[:589])[:2], (False, angle))
             self.assertEqual(measure(frame[:580]), (None, None, None))
@@ -153,7 +153,7 @@ class RigTests(unittest.TestCase):
             depth = pose.R[2] @ BALL[angle] + pose.pivot[2]
             radius = round(pose.K[0, 0] * BALL_R / depth)
             if angle == 1:
-                # A departing ball overlaps the sample ring while the lip
+                # a departing ball overlaps the sample ring while the lip
                 # has already returned. Occupancy must remain unknown.
                 partial = frame.copy()
                 cv2.circle(partial, tuple(centre - [0, radius]), radius, (30, 125, 245), -1)
@@ -184,7 +184,7 @@ class RigTests(unittest.TestCase):
 
     def test_yaw_against_independent_rendered_corners(self):
         pose = RigPose(calibrated_fixture())
-        # Corners measured from the noisy 720p simulated camera at each limit.
+        # corners measured from the noisy 720p simulated camera at each limit.
         for yaw, corners in [
             (-30, [[739.59, 491.42], [813.39, 484.02], [824.58, 561.28], [749.42, 569.62]]),
             (30, [[821.66, 434.58], [838.99, 387.35], [887.35, 429.10], [872.30, 477.70]])
@@ -204,8 +204,8 @@ class RigTests(unittest.TestCase):
 
     def test_preload_needs_a_seated_ball_at_a_measured_partial_angle(self):
         cfg = calibrated_fixture()
-        # Use the measured zero corners and a synthetic ball edge in the image.
-        # The lever and cup must be estimated from pixels even at zero yaw.
+        # use the measured zero corners and a synthetic ball edge in the image.
+        # the lever and cup must be estimated from pixels even at zero yaw.
         cfg.pop('references')
         cfg['launcher']['lever'].update(preload_min_deg=4, preload_max_deg=5)
         tracker = LauncherTracker(cfg)

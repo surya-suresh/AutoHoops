@@ -15,7 +15,7 @@ class RedLaneShot:
         self.product = product
         self.drive = drive
         self.hoop = h = product.hoops["red"]
-        # Flight and the ball node use product coordinates. Apply the riser
+        # flight and the ball node use product coordinates. Apply the riser
         # translation exactly once for world-space overlays and camera projection.
         self.world_offset = h.lane_matrix[:3, 3]
         self.neutral_rim = h.carriage_origin + h.rim_center_c
@@ -25,7 +25,7 @@ class RedLaneShot:
         self.hinge = product.part("launcher_lever_red").matrix[:3, 3]
         self.config = cfg = product.params["shot"]
         self.reload_s = cfg["reload_s"]
-        # Recover the seat in the unrotated turntable frame from the built mesh.
+        # recover the seat in the unrotated turntable frame from the built mesh.
         turn = product.part("launcher_turntable_red").matrix[:3, :3]
         self.seat = turn.T @ (product.cup_centers["red"] - self.axis)
         launcher = product.params["launcher"]
@@ -38,7 +38,7 @@ class RedLaneShot:
         arm = launcher["arm"]
         dx = arm["tab_end_x"] - launcher["hinge"]["x"]
         dz = arm["tab_top_z"] - launcher["hinge"]["z"]
-        # Rotate the rigid lever until the tab has fallen by the estimated travel.
+        # rotate the rigid lever until the tab has fallen by the estimated travel.
         drop = self.drive.peak_m if self.drive and self.drive.usable else arm["max_drop"]
         if not 0 < drop < dz + math.hypot(dx, dz):
             raise ValueError("Tab travel is outside the rigid lever range")
@@ -91,7 +91,7 @@ class RedLaneShot:
         edge = self.axis[0] - court["end_from_launcher"]
         start = self.product.params["tower"]["depth"] / 2
         slope = (court["z_at_end"] - court["z_at_tower"]) / (edge - start)
-        # Signed clearance from the sloping plane through the printed insert.
+        # signed clearance from the sloping plane through the printed insert.
         height = self.cup[2] - court["z_at_end"] - slope * (self.cup[0] - edge)
         gap = height - self.ball_radius * math.hypot(1, slope)
         vz = self.velocity[2] - slope * self.velocity[0]
@@ -104,13 +104,13 @@ class RedLaneShot:
         if not drive or self.phase(t) not in ("loaded", "pressing"):
             return
         if drive.state.phase == "unloading" and self.phase(t) == "pressing":
-            # STOP before the cam trip cancels the pending takeoff. Do this
+            # sending STOP before the cam trip cancels the pending takeoff. Do this
             # before advance() can step across the previously scheduled time.
             self.fired_at = self.pressed_at = None
             self.attempts -= 1
         if self.phase(t) == "loaded":
             self.fired_at = self.pressed_at = None
-            # A program may also start the motor directly through drive.fire().
+            # a program may also start the motor directly through drive.fire().
             if drive.state.phase == "pressing" and drive.release_delay_s is not None:
                 self._schedule(t, drive.release_delay_s)
         if self.fired_at is not None:
@@ -177,7 +177,7 @@ class RedLaneShot:
             return math.radians(self.drive.state.lever_deg)
         if self.pressed_at is None or not self.pressed_at < t < self.fired_at:
             return 0.0
-        # Slow press, then a constant-acceleration approximation up to separation.
+        # slow press, then a constant-acceleration approximation up to separation.
         u = (t - self.pressed_at) / self.press_s
         if u < 1:
             return self.press_angle * u * u * (3 - 2 * u)
@@ -193,7 +193,7 @@ class RedLaneShot:
         elapsed = t - self.fired_at
         p = self.trajectory(elapsed)
         if self.last_result == "make" and elapsed > self.clear_s:
-            # After a clean pass, guide the ball to the moving net's outlet.
+            # after a clean pass, guide the ball to the moving net's outlet.
             u = (elapsed - self.clear_s) / (self.net_s - self.clear_s)
             p[:2] += u * (self.neutral_rim[:2] + [0, hoop_offset] - p[:2])
         return p
@@ -238,7 +238,7 @@ class RedLaneShot:
             return
         begin = max(0, t0 - self.fired_at)
         end = min(t1 - self.fired_at, self.floor_s)
-        # Include the exact crossing and full-clearance instants. Sample at most
+        # include the exact crossing and full-clearance instants. Sample at most
         # 0.5 ms apart near the target, with the motor's own clock at each sample.
         events = [x for x in (self.flight_s, self.clear_s) if x is not None and begin < x <= end]
         times = np.arange(begin, end, 0.0005)
@@ -252,7 +252,7 @@ class RedLaneShot:
                 self.contact, self.last_result, self.end_s = hit, "miss", dt
                 return
             if dt == self.clear_s and self.flight_s is not None:
-                # By this instant the entire sphere must have cleared the band.
+                # by this instant the entire sphere must have cleared the band.
                 if np.linalg.norm(p[:2] - self.neutral_rim[:2] - [0, offset]) < self.hoop.rim_inner_radius:
                     self.makes += 1
                     self.last_result, self.end_s = "make", self.net_s

@@ -1,13 +1,25 @@
 """Deterministic producer/consumer tests. Throughput gates live in backend.benchmark."""
 from threading import Event
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from backend.benchmark import PacedCamera, report
 from backend.stream import LiveVision
 
 
 class StreamTests(unittest.TestCase):
+    @patch("backend.config.vision_module")
+    def test_physical_camera_uses_host_clock_and_skips_masks(self, module):
+        vision = module.return_value
+        camera = Mock()
+        vision.open_source.return_value = camera, True
+        stream = LiveVision.from_camera(0, {}, retry_reads=True)
+        vision.open_source.assert_called_once_with("0", {})
+        vision.VisionPipeline.assert_called_once_with({}, masks=False)
+        self.assertFalse(stream.shared)
+        self.assertTrue(stream.retry_reads)
+        self.assertIs(stream.camera, camera)
+
     def test_station_retries_transient_read_failure(self):
         camera = Mock()
         camera.read.side_effect = [(False, None), (True, 1), (False, None)]
@@ -18,7 +30,7 @@ class StreamTests(unittest.TestCase):
             self.assertIsNone(stream.error)
 
     def test_slow_vision_and_control_each_keep_only_newest_item(self):
-        # Hold the first inference until every other frame is captured, then
+        # hold the first inference until every other frame is captured, then
         # hold the consumer until vision closes. This avoids sleep-based races.
         started = Event()
         released = Event()

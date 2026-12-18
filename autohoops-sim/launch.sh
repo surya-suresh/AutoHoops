@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AutoHoops Sim launcher.
+# run the AutoHoops simulator and its development tools.
 #   ./launch.sh                 interactive viewer (default)
 #   ./launch.sh viewer [args]   viewer; e.g. --quality high_fidelity --stream --overlay
 #   ./launch.sh mechanism       viewer with the printed servo mechanism fitted to the red launcher

@@ -21,7 +21,7 @@ class MarkTests(unittest.TestCase):
     def test_live_jog_saves_images_by_default(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(cal, "OUTPUT", Path(tmp)), \
                 patch.object(cal, "jog") as jog, patch.object(cal, "vision_config", return_value={}), \
-                patch.object(cal, "vision_module") as vision, patch.object(cal, "LiveVision"):
+                patch.object(cal.LiveVision, "from_camera"):
             import hashlib
             import json
             folder = Path(tmp) / "press"
@@ -29,7 +29,6 @@ class MarkTests(unittest.TestCase):
             profile = hashlib.sha256(b"[0, {}]").hexdigest()
             (folder / "center.json").write_text(json.dumps(dict(
                 axis="press", profile=profile, zero_deg=0., aligned_us=1500)))
-            vision.return_value.open_source.return_value = (Mock(), None)
             for flags, expected in [([], True), (["--no-snapshots"], False)]:
                 with patch("sys.argv", ["tool", "jog", "--port", "dummy", *flags]):
                     cal.main("press")

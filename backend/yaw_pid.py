@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from time import monotonic, sleep
 
-from .config import pid_label, vision_module
+from .config import pid_label
 from .pico import yaw_pid as firmware
 from .live import OUTPUT, camera_profile, live_options
 from .usb import ram_program, send_position
@@ -139,14 +139,11 @@ def main():
     log = folder / f"pid-{kind}-{datetime.now():%Y%m%d-%H%M%S-%f}.csv"
     camera = usb = nullcontext()
     if not args.demo:
-        v = vision_module()
         profile = camera_profile(args, cfg, ("yaw",))
         if args.port:
             start = f"\nrun({mapping.min_us}, {mapping.max_us}, {cfg['yaw_tracking']['ramp_ms']})\n"
             usb = ram_program(args.port, Path(firmware.__file__).read_bytes() + start.encode("ascii"), "pid")
-        pipe = v.VisionPipeline(profile)
-        capture, _ = v.open_source(str(args.source), profile)
-        camera = LiveVision(capture, pipe)
+        camera = LiveVision.from_camera(args.source, profile)
     with camera as stream, log.open("x", buffering=1) as f:
         panel = Panel({"demo": "SIMULATED", "gp0": "GP0   •   LIVE", "preview": "CAMERA   •   NO OUTPUT"}[kind],
                       mapping.arrow_step_deg, gains)

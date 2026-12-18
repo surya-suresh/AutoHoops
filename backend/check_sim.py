@@ -19,7 +19,7 @@ def check(moving=False, offset_mm=15, *, profile=None, phase_s=0., video=None, r
     cfg = load_config("sim", profile)
     vision = vision_module()
     v = vision_config(cfg, True)
-    pipeline = vision.VisionPipeline(v)
+    pipeline = vision.VisionPipeline(v, masks=False)
     sim = Simulation(overrides={"product": {"mechanism": {"enabled": True}},
                                 "motion": {"time_offset_s": phase_s}})
     if not moving:
@@ -59,7 +59,7 @@ def check(moving=False, offset_mm=15, *, profile=None, phase_s=0., video=None, r
             item.state, _ = pipeline.process(image, item.t_s)
             launcher = item.state["launcher"]
             preload_frames += int(launcher["preload_observed"])
-            # At 60 Hz the lever can visibly return a frame before the cup clears.
+            # at 60 Hz the lever can visibly return a frame before the cup clears.
             releases += int(launcher["lever"] == "release" and launcher["ball_in_cup"] is not True)
             cancel = bool(cancel_at and not cancelled and station.phase == "loaded")
             session.step(item, cancel)

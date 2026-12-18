@@ -28,7 +28,7 @@ class Output:
         if self.stopped or self.last is not None and now - self.last >= WATCHDOG_MS:
             self.stop()
             return
-        # Interpolate only between accepted positions, never past the last
+        # interpolate only between accepted positions, never past the last
         # one. A ramp tick cannot refresh the independent USB watchdog.
         if self.pwm is not None and self.applied != self.goal:
             elapsed = min(self.ramp_ms, now - self.last)

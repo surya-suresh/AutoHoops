@@ -320,7 +320,7 @@ class StationTests(unittest.TestCase):
 
     def test_stationary_bias_corrected_before_loaded_timeout(self):
         self.s.cfg["yaw"]["fire_tolerance_deg"] = .7
-        # Approximate the observed 3.3 degree difference between map and camera.
+        # approximate the observed 3.3 degree difference between map and camera.
         self.angle = 3.3
         self.frame("a")
         for _ in range(135):
@@ -374,7 +374,7 @@ class StationTests(unittest.TestCase):
         self.loaded()
         s = self.s
         held = s.confirmed
-        # Previous camera sample had processing lag, but USB is still healthy.
+        # previous camera sample had processing lag, but USB is still healthy.
         t = self.index / 30
         s.sent_at = t + .06
         self.port.drive.yaw.last = round(s.sent_at * 1000)
@@ -532,7 +532,7 @@ class StationTests(unittest.TestCase):
         self.frame("f")
         self.assertFalse(self.s.yaw.waiting_yaw)
         self.assertFalse(self.s.ready)
-        # Prediction must reacquire its own stationary hoop window too.
+        # prediction must reacquire its own stationary hoop window too.
         for _ in range(25):
             self.frame()
         self.assertTrue(self.s.ready)

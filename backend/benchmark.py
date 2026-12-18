@@ -79,7 +79,7 @@ class PacedCamera:
 
 
 def report(camera, published, consumed):
-    # Match by capture ID so a slow worker cannot move warmup frames into the trial.
+    # match by capture ID so a slow worker cannot move warmup frames into the trial.
     measured = {i: t for i, (slot, t) in enumerate(camera.deliveries, 1)
                 if slot >= camera.warmup}
     times = list(measured.values())
@@ -109,7 +109,7 @@ def report(camera, published, consumed):
 def benchmark(frames, fps, warmup, duration, consumer_ms):
     cfg = load_config("sim")
     cfg["camera"]["fps"] = fps
-    pipeline = vision_module().VisionPipeline(vision_config(cfg, True))
+    pipeline = vision_module().VisionPipeline(vision_config(cfg, True), masks=False)
     camera = PacedCamera(frames, fps, warmup, duration)
     published, consumed = [], []
 

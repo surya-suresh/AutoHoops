@@ -11,10 +11,10 @@ import cv2
 from simulation.camera import SimulatedCamera
 from simulation.sim import Simulation
 from simulation.renderer import SEMANTIC_IDS
-from simulation.ground_truth import _bbox_from_mask, _bbox_from_points, _to_world
+from simulation.ground_truth import _bbox_from_mask
 
-# A mask bbox edge is a pixel edge, so without distortion |err| <= 0.5 px (pixel-centre coverage rule).
-# With distortion the ID pass is rendered as an ideal pinhole image and nearest-neighbour remapped,
+# a mask bbox edge is a pixel edge, so without distortion |err| <= 0.5 px (pixel-centre coverage rule).
+# with distortion the ID pass is rendered as an ideal pinhole image and nearest-neighbour remapped,
 # adding up to 1 render-pixel of boundary quantisation -> |err| <= ~1.5 px. Projected (analytic) GT is exact.
 TOL_NO_DIST = 0.55
 TOL_DIST = 1.5

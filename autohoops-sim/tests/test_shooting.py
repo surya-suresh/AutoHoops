@@ -21,7 +21,7 @@ def test_scores_at_descending_crossing_between_frames(game):
     assert shot.release(game.t)
     assert shot.trajectory(shot.flight_s)[2] == pytest.approx(shot.neutral_rim[2])
     assert shot.trajectory(shot.flight_s - 0.01)[2] > shot.neutral_rim[2]
-    # Within the opening at crossing time, well outside it at frame end.
+    # within the opening at crossing time, well outside it at frame end.
     assert abs(game.hoop_offset("red", shot.flight_s)) < shot.clearance
     assert abs(game.hoop_offset("red", 1.1)) > shot.clearance
     game.step(1.1)
@@ -32,7 +32,7 @@ def test_scores_at_descending_crossing_between_frames(game):
 
 def test_stopped_motor_miss_pause_reload_and_rewind(game):
     shot = game.shot
-    game.stop_motor()  # At the far end of the sweep
+    game.stop_motor()  # at the far end of the sweep
     assert shot.release(game.t)
     game.pause()
     game.step(1)
@@ -74,7 +74,7 @@ def test_reference_dimensions_time_and_energy(game):
     assert shot.apex[2] == pytest.approx(.282, abs=.001)
     assert shot.velocity[2] - shot.gravity * shot.flight_s < 0
     assert abs(shot.crossing[0] - shot.neutral_rim[0]) < .001
-    # Conservation of mechanical energy in free flight.
+    # conservation of mechanical energy in free flight.
     v = shot.velocity - [0, 0, shot.gravity * shot.flight_s]
     assert v @ v + 2 * shot.gravity * (shot.crossing[2] - shot.cup[2]) == pytest.approx(shot.speed**2)
 
@@ -130,7 +130,7 @@ def test_clean_pass_and_contacts_across_frame_rates(game, energy, contact):
             if energy == .35:
                 assert shot.flight_s is None and shot.crossing is None
             if energy == 1.03:
-                # Center fits at top plane, but the trailing surface clips the band.
+                # center fits at top plane, but the trailing surface clips the band.
                 assert abs(shot.crossing[0] - shot.neutral_rim[0]) < shot.clearance
             while game.t < .6:
                 game.step(dt)

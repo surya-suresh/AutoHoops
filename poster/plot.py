@@ -28,14 +28,14 @@ def bridges(t, mm, report):
             continue
         grid = np.linspace(left,right,101)
         phases = cycle.phases[errors <= errors.min()+.0002]
-        # Use HoopFollow's phase criterion. A small timing difference during
+        # use HoopFollow's phase criterion. A small timing difference during
         # the fast return can span many mm even on the same cam branch.
         phase = cycle.phases[errors.argmin()]
         period = cycle.times[-1]
         if np.max(abs((phases-phase+period/2) % period-period/2)) > .04:
             continue
         curve = 1000*cycle.offset(phase+(grid-times[-1]))
-        # Match both observed endpoints without replacing the cam's fast return.
+        # match both observed endpoints without replacing the cam's fast return.
         residual = mm[i:i+2]-curve[[0,-1]]
         if np.max(abs(residual)) <= 1000*cfg['max_fit_error_m']:
             yield grid,curve+np.interp(grid,[left,right],residual)
@@ -49,10 +49,10 @@ def plot(a, report, out, tag_t, tag_mm):
     fig=plt.figure(figsize=(14,5.6))
     fig.text(.064,.902,f"Hoop position forecast   /   {report['prediction']['horizon_s']*1000:.0f} ms ahead",fontsize=22,weight='bold')
     ax=fig.add_axes([.065,.19,.585,.55])
-    # First six seconds of scorable predictions, with reconstructions separate from scoring.
+    # first six seconds of scorable predictions, with reconstructions separate from scoring.
     end=a[0,1]+6
     x=a[a[:,1]<=end]
-    # Retain direct tag observations even when no forecast was scored.
+    # retain direct tag observations even when no forecast was scored.
     visible = (tag_t >= x[0,1]-.04) & (tag_t <= end+.04)
     tags = np.column_stack([tag_t[visible],tag_mm[visible]])
     for part in np.split(tags,np.flatnonzero(np.diff(tags[:,0])>report['max_gap_s'])+1):
@@ -74,7 +74,7 @@ def plot(a, report, out, tag_t, tag_mm):
     ax.set_xlabel('Arrival time in test recording (s)',fontsize=12,labelpad=8)
     ax.set_xlim(x[0,1]-.03,end+.03)
     ax.set_ylim(x[:,3].min()-6,x[:,3].max()+14)
-    # Require a visible change of direction on both sides of the turning point.
+    # require a visible change of direction on both sides of the turning point.
     candidates=[]
     for part in np.split(x, np.flatnonzero(np.diff(x[:,1])>report['max_gap_s'])+1):
         for t,y in part[:,[1,3]]:

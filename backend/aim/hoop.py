@@ -78,7 +78,7 @@ class HoopFollow:
         self.rms = float(errors.min())
         if self.rms > self.max_error:
             return None
-        # Reject ambiguous portions of the two sweeps, accounting for wraparound.
+        # reject ambiguous portions of the two sweeps, accounting for wraparound.
         best = self.cycle.phases[errors.argmin()]
         near = self.cycle.phases[errors <= self.rms + .0002]
         period = self.cycle.times[-1]
@@ -90,7 +90,7 @@ class HoopFollow:
         self.rms = None
         ts, offsets = np.array(self.samples).T
         best = self._fit_window(ts, offsets)
-        # Starting the motor partway through the history is common. Retry
+        # starting the motor partway through the history is common. Retry
         # using just the moving segment before the first fast return.
         if best is None and ts[0] < t - .75 and self.last_stationary >= ts[0]:
             recent = ts >= t - .75
@@ -98,7 +98,7 @@ class HoopFollow:
         if best is None:
             self.phase = None
             return
-        # The fit identifies the branch of the cam. Keep the filtered timing
+        # the fit identifies the branch of the cam. Keep the filtered timing
         # across adjacent frames rather than counting overlapping fits twice.
         period = self.cycle.times[-1]
         if self.phase is not None:
@@ -109,13 +109,13 @@ class HoopFollow:
         self.variance = .015**2
 
     def _correct_phase(self, t, y):
-        # Scalar extended Kalman filter. Phase advances in seconds, while
+        # scalar extended Kalman filter. Phase advances in seconds, while
         # the sensor observes displacement in metres through the cam curve.
         dt = t - self.phase_time
         phase = self.phase + dt
         var = min(.025**2, self.variance + .035**2 * dt)
         offset = self.cycle.offset
-        # Re-linearize at the corrected phase near the steep return. Update
+        # re-linearize at the corrected phase near the steep return. Update
         # the covariance only once, since this is still one observation.
         prior = phase
         for _ in range(2):
@@ -156,8 +156,8 @@ class HoopFollow:
                 self.source = "cycle"
                 y = self.cycle.offset(self.phase + (t - self.phase_time))
             else:
-                # Motion has started but the phase may still be ambiguous.
-                # Keep the previous pulse instead of steering on a guess.
+                # motion has started but the phase may still be ambiguous.
+                # keep the previous pulse instead of steering on a guess.
                 if len(self.samples) >= 8 and np.ptp([s[1] for s in self.samples]) >= .012:
                     self.source = "hold"
                 return None
@@ -166,7 +166,7 @@ class HoopFollow:
         if self.phase is not None and self.source != "cycle":
             self._correct_phase(t, y)
         if self.phase is None:
-            # A stationary target has the same bearing at arrival. Do not
+            # a stationary target has the same bearing at arrival. Do not
             # switch back to current position on a transient loss of phase.
             recent = [s for s in self.samples if t - s[0] <= .65]
             if (self.tag is not None and len(recent) >= 8 and t - recent[0][0] >= .5
@@ -176,8 +176,8 @@ class HoopFollow:
             return self.current
         self.leading = bool(self.lead)
         phase = self.phase + (t - self.phase_time)
-        # Arrival is where a press requested on this frame would land.
-        # The servo must start moving earlier to track that changing bearing.
+        # arrival is where a press requested on this frame would land.
+        # the servo must start moving earlier to track that changing bearing.
         def forecast(seconds):
             return bearing(self.cycle.offset(phase + seconds), self.forward)
 

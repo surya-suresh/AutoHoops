@@ -47,7 +47,7 @@ def test_opengl_projection_reproduces_K():
     P = m.opengl_projection()
     rng = np.random.default_rng(0)
     Xc = np.c_[rng.uniform(-0.3, 0.3, 50), rng.uniform(-0.2, 0.2, 50), rng.uniform(0.3, 2.0, 50)]
-    # OpenGL eye space: x right, y up, z backwards
+    # in OpenGL eye space: x right, y up, z backwards
     Xe = np.c_[Xc[:, 0], -Xc[:, 1], -Xc[:, 2], np.ones(50)]
     clip = Xe @ P.T
     ndc = clip[:, :2] / clip[:, 3:4]

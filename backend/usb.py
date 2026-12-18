@@ -12,7 +12,7 @@ def ram_program(port_name, source, axis):
     import serial
 
     with serial.Serial(port_name, 115200, timeout=1, write_timeout=.15, exclusive=True) as port:
-        # Do not interrupt a running program, reset the board or replace main.py.
+        # do not interrupt a running program, reset the board or replace main.py.
         port.write(b"\x01")
         prompt = b"raw REPL; CTRL-B to exit\r\n>"
         if not port.read_until(prompt, 512).endswith(prompt):
@@ -39,7 +39,7 @@ def ram_program(port_name, source, axis):
 
 
 def send_position(port, pulse):
-    # Each line is a complete absolute position and its complement. A partial
+    # each line is a complete absolute position and its complement. A partial
     # command cannot change PWM or refresh the Pico's independent watchdog.
     port.write(f"{pulse:04d}{4000-pulse:04d}\n".encode("ascii"))
     reply = port.read_until(b"\n", 20)
@@ -51,7 +51,7 @@ PHASES = ("parking", "rest", "preloading", "settling", "loaded", "firing", "fire
 
 
 def program(mapping, ramp, s):
-    # Run one RAM program and own the serial port only once.
+    # run one RAM program and own the serial port only once.
     params = (s.rest, s.preload, s.fire, s.speed, s.settle, s.hold, s.limit)
     start = (f"\nimport machine\nyaw = Output(machine, {mapping.min_us}, {mapping.max_us}, {ramp})\n"
              f"serve(DualOutput(yaw, Stroke{params}), 'DUAL')\n")

@@ -61,7 +61,7 @@ class TwoTagTests(unittest.TestCase):
         self.assertEqual(result['court_jitter_px'], 0.)
 
     def test_physical_corner_order_rail_and_loss(self):
-        # Explicit corners from the prints. Court starts at the near left
+        # explicit corners from the prints. Court starts at the near left
         # corner and goes away from the player. The board is 20 mm right.
         a = np.deg2rad(4.2856)
         dx, dz = .02 * np.cos(a), .02 * np.sin(a)

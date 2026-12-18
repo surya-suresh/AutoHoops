@@ -155,8 +155,8 @@ class CameraPidTests(unittest.TestCase):
         self.assertTrue(self.loop.interrupted)
 
     def test_start_after_long_idle_then_lose_first_fast_return(self):
-        # The first return used to include a long stationary plateau in the fit.
-        # Include a large red distractor that does not move with the tag.
+        # the first return used to include a long stationary plateau in the fit.
+        # include a large red distractor that does not move with the tag.
         for i in range(-90, 41):
             t = i / 30
             f = self.cycle_frame(max(0., t), tag=not 35 <= i <= 39)

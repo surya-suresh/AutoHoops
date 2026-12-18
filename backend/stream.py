@@ -49,6 +49,15 @@ class Latest:
 class LiveVision:
     """Single reader, one ordered tracker and a separate latest-state consumer."""
 
+    @classmethod
+    def from_camera(cls, source, profile, *, retry_reads=False):
+        from .config import vision_module
+
+        vision = vision_module()
+        pipeline = vision.VisionPipeline(profile, masks=False)
+        camera, _ = vision.open_source(str(source), profile)
+        return cls(camera, pipeline, retry_reads=retry_reads)
+
     def __init__(self, camera, pipeline, shared=False, on_frame=None, *, retry_reads=False):
         self.retry_reads = retry_reads
         self.camera, self.pipeline = camera, pipeline
@@ -70,7 +79,7 @@ class LiveVision:
         self.stop.set()
         self.raw.close()
         self.worker.join(timeout=2)
-        # Only the reader releases the camera, even when a device read hangs.
+        # only the reader releases the camera, even when a device read hangs.
         self.reader.join(timeout=1)
 
     def _capture(self):

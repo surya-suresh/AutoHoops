@@ -248,7 +248,7 @@ def front():
     d=load('front')
     q=metrics['test']['radius_mm']
     fig,ax=picture('front',f'Projected 90% interval for lateral hoop position at firing (±{q:.2f} mm)')
-    # The front camera is parallel to the rail in image x. Scale each point
+    # the front camera is parallel to the rail in image x. Scale each point
     # independently to preserve perspective at the near and far rim edges.
     l,m,r=np.array(d['outlines'])*1200/1920
     delta=(r-l)*q/(2*d['q'])

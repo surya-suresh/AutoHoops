@@ -57,7 +57,7 @@ def replay(args, v, vision):
                 t = state["t_s"]
                 yield Observation(i, t, t, None, state, t)
         return
-    pipeline = vision.VisionPipeline(v)
+    pipeline = vision.VisionPipeline(v, masks=False)
     camera, _ = vision.open_source(args.source, v)
     shared = args.source.startswith(vision.SIM_SOURCE_PREFIX)
     if shared or args.source.isdecimal():

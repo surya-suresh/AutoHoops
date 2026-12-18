@@ -1,5 +1,5 @@
-# Randomisation preset: stress
-# Hard conditions: dim or harsh light, strong colour casts, heavy noise, blur
+# randomisation preset: stress
+# hard conditions: dim or harsh light, strong colour casts, heavy noise, blur
 # and compression, wide-angle distortion, odd viewpoints, occluders and fast motion.
 name: stress
 lighting:

@@ -67,13 +67,13 @@ class Viewer:
         self.renderer = gfx.WgpuRenderer(self.canvas)
         self.device = self.renderer.device
 
-        # ---------------------------------------------------- inspection camera
+        # inspection camera
         self.view_cam = gfx.PerspectiveCamera(45, size[0] / size[1], depth_range=(0.01, 30))
         self.view_cam.world.reference_up = (0, 0, 1)
         self.controller = gfx.OrbitController(self.view_cam, register_events=self.renderer)
         self.set_preset("1 Hero 3/4")
 
-        # ---------------------------------------------------- overlay scene (gizmos)
+        # overlay scene (gizmos)
         self.overlay = gfx.Scene()
         self.frustum_obj = None
         self.gt_markers = gfx.Group()
@@ -83,7 +83,7 @@ class Viewer:
         self.show_gt3d = True
         self._build_frustum()
 
-        # ---------------------------------------------------- state
+        # state
         self.playing = True
         self.time_scale = 1.0
         self.preview_on = True
@@ -124,7 +124,7 @@ class Viewer:
         if stream:
             self.toggle_stream(stream_name)
 
-        # ---------------------------------------------------- GUI
+        # viewer controls
         from wgpu.utils.imgui import ImguiRenderer
         self.gui = ImguiRenderer(self.device, self.canvas)
         self.gui.set_gui(self._draw_gui)
@@ -137,7 +137,6 @@ class Viewer:
         self.canvas.add_event_handler(self._on_key, "key_down", "key_up")
         self.canvas.add_event_handler(self._on_resize, "resize")
 
-    # ================================================================ helpers
     def _axes(self, L):
         pos = np.array([[0, 0, 0], [L, 0, 0], [0, 0, 0], [0, L, 0], [0, 0, 0], [0, 0, L]], np.float32)
         col = np.array([[1, 0, 0, 1]] * 2 + [[0, 1, 0, 1]] * 2 + [[0.2, 0.4, 1, 1]] * 2, np.float32)
@@ -226,7 +225,6 @@ class Viewer:
             self.stream = None
             self.status = "streaming stopped"
 
-    # ================================================================ events
     def _on_key(self, ev):
         k = ev["key"].lower() if len(ev["key"]) == 1 else ev["key"]
         down = ev["event_type"] == "key_down"
@@ -281,7 +279,6 @@ class Viewer:
         if np.any(d):
             self.view_cam.local.position = tuple(np.asarray(self.view_cam.local.position) + d * speed)
 
-    # ================================================================ webcam
     def _stop_robot(self):
         if self.robot:
             self.robot.close()
@@ -342,7 +339,7 @@ class Viewer:
         self.sim.set_shooting(True)
         self.sim.motion_cfg.update(mode="manual", initial_position_m=0.0)
         self.sim.set_manual_position(0.0)
-        # The removable side panels are absent in the measurement videos.
+        # the removable side panels are absent in the measurement videos.
         for lane in ("red", "blue"):
             for side in ("left", "right"):
                 self.sim.renderer.set_visible(f"side_net_{lane}_{side}", False)
@@ -352,7 +349,7 @@ class Viewer:
         self._update_arc()
 
     def _update_arc(self):
-        # Inspection overlay only. Keep the webcam and its vision pipeline clean.
+        # inspection overlay only. Keep the webcam and its vision pipeline clean.
         if self.arc is not None:
             self.overlay.remove(self.arc)
             self.arc = None
@@ -384,6 +381,7 @@ class Viewer:
         shot = self.sim.shot
         if not self.robot and shot and shot.phase(timestamp) == "loaded":
             self.vision_pipeline.cfg["prediction"]["horizon_s"] = shot.forecast_s or 0
+        self.vision_pipeline.masks = self.show_vision_masks
         self.vision_state, self.vision_masks = self.vision_pipeline.process(img, timestamp)
         if self.robot and self.playing:
             from backend.stream import Observation
@@ -451,7 +449,6 @@ class Viewer:
                                         rgba, {"offset": 0, "bytes_per_row": W * 4}, (W, H, 1))
         return texture, ref
 
-    # ================================================================ loop
     def tick(self):
         now = time.perf_counter()
         dt = min(now - self.last_wall, 0.1)
@@ -459,7 +456,7 @@ class Viewer:
         self.fps_hist = (self.fps_hist + [dt])[-60:]
         if self.playing:
             step = dt * self.time_scale
-            # Keep virtual time within the Pico watchdog on slow displays.
+            # keep virtual time within the Pico watchdog on slow displays.
             self.sim.step(min(step, 1 / self.webcam.fps) if self.robot else step)
         if self.arc is not None and self.sim.shot and self.arc_yaw != self.sim.shot.yaw_deg:
             self._update_arc()
@@ -489,7 +486,6 @@ class Viewer:
         cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGBA2BGR))
         return path
 
-    # ================================================================ GUI
     def _draw_gui(self):
         io = imgui.get_io()
         W, H = io.display_size.x, io.display_size.y
@@ -987,7 +983,6 @@ class Viewer:
             self.toggle_stream()
         imgui.text_disabled("Vision source: sim:autohoops_cam")
 
-    # ---------------------------------------------------------------- changes
     def _cfg_change(self, changes):
         try:
             self.webcam.configure(changes)

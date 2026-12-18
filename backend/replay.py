@@ -117,7 +117,7 @@ class Replay:
         self.port.device.tick(self.port.now)
         s = self.station
         before = s.phase
-        # Camera and firmware share one virtual clock, independent of render speed.
+        # camera and firmware share one virtual clock, independent of render speed.
         s.update(replace(item, read_s=t), t, key, self.port)
         self.frames += 1
         self.phases.add(s.phase)
@@ -148,7 +148,7 @@ class Mechanism(Replay):
         super().__init__(cfg, log)
         self.sim = sim
         self.drive = sim.launchers["red"]
-        # Allow the GP1 return and empty-cup debounce before another ball arrives.
+        # allow the GP1 return and empty-cup debounce before another ball arrives.
         self.reload_s = sim.shot.reload_s
         sim.shot.reload_s = max(self.reload_s, 1.8)
 
@@ -159,7 +159,7 @@ class Mechanism(Replay):
         goal = self.port.device.yaw.goal
         if goal is not None:
             drive.aim(s.yaw.mapping.angle(goal))
-        # Pulse endpoints identify poses. CAD cam travel and trip timing
+        # pulse endpoints identify poses. CAD cam travel and trip timing
         # come from the contact model, not the GP1 shaft angle.
         if s.action == "L":
             if not drive.preload(.60):

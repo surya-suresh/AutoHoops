@@ -24,7 +24,7 @@ def read_config(path):
         for role in ('court', 'backboard'):
             refs[role] = mounts[role]
         print('Using updated court and backboard mounts with the saved lens calibration.', file=sys.stderr)
-    # Older custom mounts shared the launcher size with no in-plane rotation.
+    # older custom mounts shared the launcher size with no in-plane rotation.
     for role in ('court', 'backboard'):
         if role in refs:
             refs[role].setdefault('size_m', cfg.get('launcher', {}).get('size_m', .036))
@@ -42,7 +42,10 @@ def rig_config(*, simulated=False):
 
 
 class VisionPipeline:
-    def __init__(self,cfg):
+    """Return state and optional preview masks. Flight detection keeps its own background."""
+
+    def __init__(self, cfg, *, masks=True):
+        self.masks = masks
         self.cfg = cfg
         self.reset()
 
@@ -65,20 +68,20 @@ class VisionPipeline:
         if cfg.get('track_from_cup'):
             loaded = launcher['ball_in_cup'] is True
             if loaded != self.was_loaded:
-                # Do not extrapolate the flight into reload or vice versa.
+                # do not extrapolate the flight into reload or vice versa.
                 self.ball = Tracker(cfg)
                 self.was_loaded = loaded
             if loaded:
                 mask = color_mask(hsv, cfg)
                 self.last_loaded_t = t
-                self.loaded_mask = cv2.dilate(mask, np.ones((3, 3), np.uint8))
+                self.loaded_mask = cv2.dilate(mask, None)
                 return self.ball.update(t, self.launcher.seated_ball(launcher)), mask
             if self.last_loaded_t is None or t - self.last_loaded_t > cfg['max_flight_s']:
-                # Ignore spares and rail motion outside the flight window.
-                return None, color_mask(hsv, cfg)
+                # ignore spares and rail motion outside the flight window.
+                return None, color_mask(hsv, cfg) if self.masks else None
         else:
-            # A confirmed cup match already contains a ball measurement.
-            # The general flight detector can miss a ball split by dark seams.
+            # a confirmed cup match already contains a ball measurement.
+            # the general flight detector can miss a ball split by dark seams.
             match = None
             marker = self.cfg['launcher']
             if (frame is not None and marker.get('calibration_mode') == 'single_view'
@@ -96,7 +99,7 @@ class VisionPipeline:
                 if not self.was_loaded:
                     self.ball = Tracker(cfg)
                 self.was_loaded = True
-                return self.ball.update(t, match), color_mask(hsv, cfg)
+                return self.ball.update(t, match), color_mask(hsv, cfg) if self.masks else None
             self.was_loaded = False
         bd, mask = detect(hsv, cfg, self.ball.expected(t), background=self.loaded_mask)
         return self.ball.update(t, bd), mask
@@ -113,11 +116,13 @@ class VisionPipeline:
         state = dict(type='vision_state', schema=2, t_s=t, launcher=launcher,
                      hoop=hoop, ball=ball, prediction=prediction,
                      shot=self.shot.update(t, hoop, ball))
-        tag_mask = np.zeros(frame.shape[:2], np.uint8)
         if rig is not None:
             state['rig'] = rig
-            for corners in rig['corners_px'].values():
-                cv2.fillConvexPoly(tag_mask, np.rint(corners).astype(np.int32), 255)
+        if not self.masks:
+            return state, None
+        tag_mask = np.zeros(frame.shape[:2], np.uint8)
+        for corners in (rig or {}).get('corners_px', {}).values():
+            cv2.fillConvexPoly(tag_mask, np.rint(corners).astype(np.int32), 255)
         return state, (tag_mask, ball_mask)
 
 
@@ -131,7 +136,13 @@ def launcher_label(s):
     lever = "preload range" if s.get('preload_observed') else s['lever']
     return f"ID {s['marker_id']}  {yaw}   cup {cup}   lever {lever}"
 
-def draw(frame,state,*,show_diagnostics=True):
+
+def _label(frame, text, origin, size=.65, color=(255, 230, 0), outline=4):
+    for ink, width in (((0, 0, 0), outline), (color, 1)):
+        cv2.putText(frame, text, origin, cv2.FONT_HERSHEY_SIMPLEX, size, ink, width, cv2.LINE_AA)
+
+
+def draw(frame, state, *, show_diagnostics=True):
     if 'launcher' in state:
         s = state['launcher']
         rig = state.get('rig')
@@ -154,9 +165,7 @@ def draw(frame,state,*,show_diagnostics=True):
                 label = f"Tag {s['marker_id']}  XYZ {xyz} mm"
                 left = min(max(5, points[:, 0].min()), max(5, frame.shape[1] - 280))
                 y = max(20, points[:, 1].min() - 12)
-                for color, width in [((0, 0, 0), 3), ((255, 230, 0), 1)]:
-                    cv2.putText(frame, label, (left, y), cv2.FONT_HERSHEY_SIMPLEX,
-                                .50, color, width, cv2.LINE_AA)
+                _label(frame, label, (left, y), .50, outline=3)
         if s['cup_px'] is not None:
             cv2.drawMarker(frame, tuple(np.rint(s['cup_px']).astype(np.int32)),
                            (255, 230, 0), cv2.MARKER_CROSS, 15, 2)
@@ -167,17 +176,14 @@ def draw(frame,state,*,show_diagnostics=True):
                 label = f"Tag rim ({hoop['x_px']:.0f}, {hoop['y_px']:.0f}) px"
                 if hoop['velocity_ready']:
                     label += f"   velocity ({hoop['vx_px_s']:+.0f}, {hoop['vy_px_s']:+.0f}) px/s"
-            for color, width in [((0, 0, 0), 4), ((255, 230, 0), 1)]:
-                if rig:
-                    info = 'Rig ' + rig['status']
-                    if rig['hoop_offset_m'] is not None:
-                        info += f"   rail {1000 * rig['hoop_offset_m']:+.1f} mm"
-                    cv2.putText(frame, info, (10, frame.shape[0]-78),
-                                cv2.FONT_HERSHEY_SIMPLEX, .65, color, width, cv2.LINE_AA)
-                cv2.putText(frame, label, (10, frame.shape[0]-48),
-                            cv2.FONT_HERSHEY_SIMPLEX, .65, color, width, cv2.LINE_AA)
-                cv2.putText(frame, launcher_label(s), (10, frame.shape[0]-18),
-                            cv2.FONT_HERSHEY_SIMPLEX, .65, color, width, cv2.LINE_AA)
+            height = frame.shape[0]
+            if rig:
+                info = 'Rig ' + rig['status']
+                if rig['hoop_offset_m'] is not None:
+                    info += f"   rail {1000 * rig['hoop_offset_m']:+.1f} mm"
+                _label(frame, info, (10, height - 78))
+            _label(frame, label, (10, height - 48))
+            _label(frame, launcher_label(s), (10, height - 18))
     for key,color in [('hoop',(0,255,0)),('ball',(0,165,255))]:
         s=state[key]
         if s is None: continue
@@ -192,9 +198,7 @@ def draw(frame,state,*,show_diagnostics=True):
                 label = 'cup outline'
             elif launcher.get('ball_in_cup') is not True:
                 label = 'ball only'
-        origin = (p[0]+12, p[1]+4)
-        cv2.putText(frame, label, origin, cv2.FONT_HERSHEY_SIMPLEX, .55, (0, 0, 0), 3, cv2.LINE_AA)
-        cv2.putText(frame, label, origin, cv2.FONT_HERSHEY_SIMPLEX, .55, color, 1, cv2.LINE_AA)
+        _label(frame, label, (p[0] + 12, p[1] + 4), .55, color, outline=3)
     if not show_diagnostics:
         return frame
     p=state['prediction']; h=state['hoop']
@@ -237,7 +241,7 @@ def main():
     if args.sim_rig and args.source.isdecimal():
         ap.error('--sim-rig is only for the simulated webcam or its recordings')
     cfg = read_config(args.config) if args.config else rig_config(simulated=simulated or args.sim_rig)
-    pipeline = VisionPipeline(cfg)
+    pipeline = VisionPipeline(cfg, masks=args.masks and not args.headless)
     cap,live=open_source(args.source,cfg); writer=None
     fps=cfg['camera']['fps'] if simulated else cap.get(cv2.CAP_PROP_FPS)
     if not math.isfinite(fps) or fps<=0:

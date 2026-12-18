@@ -39,7 +39,7 @@ def read_tags(path, forward):
 
 
 def predict(ts, offset, config, forward):
-    # One new causal controller per run. No future tag values enter the fit.
+    # one new causal controller per run. No future tag values enter the fit.
     model = HoopFollow(config)
     forecast = np.full(len(ts), np.nan)
     for i, (t, y) in enumerate(zip(ts, offset)):
@@ -54,7 +54,7 @@ def predict(ts, offset, config, forward):
 def score(ts, offset, forecast, horizon):
     target = ts + horizon
     j = np.searchsorted(ts, target)
-    # Use only short interpolation gaps. Never extrapolate beyond a recording.
+    # use only short interpolation gaps. Never extrapolate beyond a recording.
     end = np.minimum(j, len(ts)-1)
     eligible = (j < len(ts)) & ((ts[end]-ts[end-1] <= GAP) | (ts[end] == target))
     measured = np.interp(target, ts, offset)

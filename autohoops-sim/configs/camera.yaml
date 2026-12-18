@@ -1,11 +1,11 @@
-# Simulated USB webcam (separate from the viewer's camera).
-# World frame: metres, +Z up, origin on the table at the tower centre,
+# simulated USB webcam (separate from the viewer's camera).
+# world frame: metres, +Z up, origin on the table at the tower centre,
 # +X toward the red launcher.
 name: sim_webcam
 resolution: [1280, 720]    # 640x480, 1280x720, 1920x1080 ... (intrinsics scale with it)
 fps: 30
 
-# Set the projection one way; everything else is derived from it.
+# set the projection one way; everything else is derived from it.
 projection:
   mode: fov                # fov | focal_mm | matrix
   diagonal_deg: 78.0       # typical 1080p webcam (e.g. Logitech C920)
@@ -16,7 +16,7 @@ projection:
   # mode: focal_mm  -> focal_length_mm, sensor_width_mm[, sensor_height_mm]
   # mode: matrix    -> fx, fy, cx, cy, calibration_resolution: [W, H]
 
-distortion:                # OpenCV model (k1, k2, p1, p2, k3)
+distortion:                # use the OpenCV model (k1, k2, p1, p2, k3)
   enabled: true
   coeffs: [0.04, -0.09, 0.0, 0.0, 0.0]
 
@@ -28,7 +28,7 @@ pose:
   target: [0.075, 0.0, 0.15]
   roll_deg: 0.0
 
-# Elevated view for the raised game and moving marker deck.
+# elevated view for the raised game and moving marker deck.
 mechanism_pose:
   mode: look_at
   position: [0.53, -0.22, 0.54]
@@ -37,7 +37,7 @@ mechanism_pose:
   # mode: ypr       -> position, yaw_deg, pitch_deg, roll_deg
   # mode: relative  -> target, distance, bearing_deg, height_above_table, lateral_offset, roll_deg
 
-# Keep the zero-yaw marker corners in vision_detection/config_sim.json
+# keep the zero-yaw marker corners in vision_detection/config_sim.json
 # calibrated to this view. The inspection camera is independent.
 
 sensor:                    # webcam image formation (applied in linear light)
@@ -51,5 +51,5 @@ sensor:                    # webcam image formation (applied in linear light)
   motion_blur: {enabled: false, exposure_time_s: 0.012, samples: 6}
   sharpening: 0.25         # webcam-style unsharp mask
   gamma: srgb              # srgb | filmic
-  jpeg: {enabled: true, quality: 85}   # MJPEG-like compression artifacts
+  jpeg: {enabled: true, quality: 85}   # simulate MJPEG-like compression artifacts
   chromatic_aberration_px: 0.4

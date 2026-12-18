@@ -65,7 +65,6 @@ class GroundTruth:
         o.update(options or {})
         self.opt = o
 
-    # ------------------------------------------------------------ geometry
     def keypoints_carriage(self, side):
         h = self.sim.product.hoops[side]
         c = h.rim_center_c
@@ -124,7 +123,6 @@ class GroundTruth:
         sm = self._rim_samples_carriage(side)
         return _to_world(M, np.vstack([sm["outer_top"], sm["outer_bottom"], sm["inner_top"]]))
 
-    # -------------------------------------------------------------- compute
     def compute(self, cam, frame_index: int, timestamp_s: float, sem: np.ndarray | None = None,
                 depth: np.ndarray | None = None, rim_stats: dict | None = None) -> dict:
         sim = self.sim
@@ -149,7 +147,7 @@ class GroundTruth:
         if sim.product.markers and sim.renderer is not None:
             gt["markers"] = {}
             for node, marker in sim.product.markers.items():
-                # Project the outer black corners in decoded ArUco order.
+                # project the outer black corners in decoded ArUco order.
                 h = marker["size_m"] / 2
                 corners = np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]])
                 world = np.array(sim.renderer.nodes[node].world.matrix)
@@ -287,7 +285,6 @@ class GroundTruth:
         return "visible"
 
 
-# ------------------------------------------------------------------ helpers
 def to_jsonable(gt: dict) -> dict:
     """Strip numpy arrays (masks/depth) for JSON export."""
     def conv(x):

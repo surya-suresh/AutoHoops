@@ -56,7 +56,6 @@ class LauncherMechanism:
         self.set_adjust(cfg.get("adjust") or {}, cfg.get("nose") or c["default_nose"])
         self.reset()
 
-    # ------------------------------------------------------------------ adjusters
     def set_adjust(self, adjust: dict | None = None, nose: str | None = None):
         """Move the servos on their slots (values clipped to the printed range) and/or swap the nose."""
         a = {**self.nominal, **(getattr(self, "adjust", None) or {}), **(adjust or {})}
@@ -155,13 +154,13 @@ class LauncherMechanism:
             st.shots += before < self.release <= st.cam_deg
             if st.cam_deg >= self.end:
                 st.phase = "returning"
-                # Spend the remainder of a coarse step on the return stroke.
+                # spend the remainder of a coarse step on the return stroke.
                 dt = max(0, dt - (self.end - before) / self.rates["press"])
         if st.phase in ("returning", "unloading"):
             st.cam_deg = max(self.park, st.cam_deg - self.rates["return"] * dt)
             if st.cam_deg <= self.park:
                 st.phase = "parked"
-        # On a cancelled stroke, the nose still bears against the tab. Only
+        # on a cancelled stroke, the nose still bears against the tab. Only
         # a completed shot folds the nose under the tab during the return.
         self._update(st.phase == "returning")
 

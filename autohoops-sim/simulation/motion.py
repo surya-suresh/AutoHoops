@@ -22,7 +22,7 @@ def hoop_replay(clip):
 def _measured_cam():
     """Convert the recorded right-home cycle to fractions of full travel."""
     t, s = np.loadtxt(CONFIG_DIR / "hoop/cycle.csv", delimiter=",", skiprows=1).T
-    # The first sample is at rest. Include the preceding hold so the
+    # the first sample is at rest. Include the preceding hold so the
     # shape-preserving spline also starts at zero velocity on every wrap.
     frac = (s.max() - s) / np.ptp(s)
     return PchipInterpolator(np.r_[t[-2] - t[-1], t], np.r_[frac[-2], frac])
@@ -90,13 +90,12 @@ class HoopMotion:
             else:
                 self.keyframes = np.array(kf["points"], float)
             self.kf_loop = bool(kf.get("loop", True))
-            # Smooth recorded velocities between samples without overshooting
+            # smooth recorded velocities between samples without overshooting
             # the measured positions. Keep linear interpolation for old files.
             self._spline = PchipInterpolator(*self.keyframes.T) if kf.get("smooth") else None
         self._period = float(self._cam.x[-1]) if measured else sum(s.duration for s in self.strokes)
         self._rand_cache = {}
 
-    # ------------------------------------------------------------------ util
     def home_position(self):
         return self._from_home(float(self._cam(0)) if self._cam is not None else 0.0)
 
@@ -120,7 +119,6 @@ class HoopMotion:
             return 2 * self.travel / max(v, 1e-9)
         return self.tri.get("period_s", 2.4) / self.speed_scale
 
-    # -------------------------------------------------------------- strokes
     def _stroke_pos(self, s: Stroke, tau):
         if tau < s.out:
             return s.amplitude * _ramp(tau / s.out, self.edge)
@@ -146,7 +144,6 @@ class HoopMotion:
         self._rand_cache[k] = st
         return st
 
-    # ------------------------------------------------------------- evaluate
     def position(self, t: float) -> float:
         """Lateral carriage offset s(t) in metres (lane frame)."""
         if self.mode == "manual" or not self.running:
@@ -207,7 +204,6 @@ class HoopMotion:
         direction = int(np.sign(v)) if abs(v) > 1e-4 else 0
         return {"position_m": p0, "velocity_mps": v, "acceleration_mps2": a, "direction": direction}
 
-    # ------------------------------------------------------------- controls
     def set_manual(self, s):
         self.manual_s = float(np.clip(s, self.center - self.travel / 2 - 0.02, self.center + self.travel / 2 + 0.02))
 

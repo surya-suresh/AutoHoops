@@ -121,9 +121,8 @@ class HeldCalibrationTests(unittest.TestCase):
                 (folder / "center.json").write_text(json.dumps(ref))
                 with patch("sys.argv", ["tool", "jog", "--port", "mock", "--use-held"]), \
                         patch.object(cal, "vision_config", return_value={}), \
-                        patch.object(cal, "vision_module") as vision, patch.object(cal, "LiveVision"), \
+                        patch.object(cal.LiveVision, "from_camera"), \
                         patch.object(cal, "jog") as jog:
-                    vision.return_value.open_source.return_value = (Mock(), None)
                     cal.main(axis)
                     restored = jog.call_args.args[0]
                     self.assertEqual((restored.start_us, restored.reverse), (1498, True))

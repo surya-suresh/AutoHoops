@@ -56,7 +56,7 @@ def mount(marker):
     tilt = np.radians(marker['tilt_deg'])
     c, s = np.cos(tilt), np.sin(tilt)
     axes = np.array([[0, -c, s], [1, 0, 0], [0, s, c]])
-    # Positive clockwise as seen from the printed face. Rotate about the
+    # positive clockwise as seen from the printed face. Rotate about the
     # tilted paper normal, without changing the mount center or corner order.
     angle = np.radians(marker.get('rotation_cw_deg', 0))
     if not np.isfinite(angle):
@@ -72,8 +72,8 @@ class MarkerDetector:
         self.detector = cv2.aruco.ArucoDetector(dictionary, params)
         self.court_id = court_id
         if court_id is not None:
-            # At large yaw the dark linkage can touch the court paper's edge.
-            # Try intermediate threshold windows on this same frame.
+            # at large yaw the dark linkage can touch the court paper's edge.
+            # try intermediate threshold windows on this same frame.
             params.adaptiveThreshWinSizeMin = 17
             params.adaptiveThreshWinSizeMax = 21
             params.adaptiveThreshWinSizeStep = 2
@@ -148,12 +148,18 @@ class RigLayout:
                 min(K[0, 0], K[1, 1]) <= 0 or not np.isfinite(K).all() or not np.isfinite(dist).all()):
             result['status'] = 'uncalibrated'
             return result
-        # Each actuator has one degree of freedom relative to the court.
-        # The joint fit diagnoses the full model without changing the rail.
+        # share only this frame's court pose. each fit updates its own copy.
+        try:
+            seed = self._court_seed(tags[self.ids[0]], K, dist)
+        except (cv2.error, np.linalg.LinAlgError, ValueError):
+            seed = None
+
         def fit(indices, role):
+            if seed is None:
+                return None
             pixels = np.vstack([tags[self.ids[i]] for i in indices])
             try:
-                T, yaw, offset, error = self._fit(indices, pixels, K, dist)
+                T, yaw, offset, error = self._fit(indices, pixels, K, dist, seed.copy())
             except (cv2.error, np.linalg.LinAlgError, ValueError):
                 return None
             if not np.all(np.isfinite([yaw, offset, error])) or not np.isfinite(T).all():
@@ -184,11 +190,11 @@ class RigLayout:
         if arm in tags:
             result['launcher_status'] = 'tracked' if launcher else 'rejected'
         if launcher:
-            # Keep the court/launcher solution for cup and lever tracking.
-            # Refining the shared pose below must never move the cup with the hoop.
+            # keep the court/launcher solution for cup and lever tracking.
+            # refining the shared pose below must never move the cup with the hoop.
             result.update(T_camera_base_launcher=launcher[0].tolist(), launcher_yaw_deg=launcher[1])
         if hoop and launcher:
-            # Only publish the modeled relative transform when both mounts
+            # only publish the modeled relative transform when both mounts
             # agree. This check is independent of the two aiming signals.
             launcher = fit([0, 1, 2], 'joint')
             if launcher is None:
@@ -210,16 +216,16 @@ class RigLayout:
                 result['T_camera_base'] = T.tolist()
         return result
 
-    def _fit(self, present, pixels, K, dist):
-        # Seed from the fixed court tag. The other tags rotate or slide, so
-        # treating all twelve points as one rigid board would bias the pose.
-        ok, rv, tv = cv2.solvePnP(self.squares[self.ids[0]], pixels[:4], K, dist,
+    def _court_seed(self, corners, K, dist):
+        ok, rv, tv = cv2.solvePnP(self.squares[self.ids[0]], np.ascontiguousarray(corners), K, dist,
                                  flags=cv2.SOLVEPNP_IPPE_SQUARE)
         if not ok:
-            raise ValueError('No court pose')
+            return None
         R = cv2.Rodrigues(rv)[0] @ self.floor[:3, :3].T
-        params = np.r_[cv2.Rodrigues(R)[0].ravel(), tv.ravel() - R @ self.floor[:3, 3], 0., 0.]
-        # The two joint columns are zero when their tag is absent. Least
+        return np.r_[cv2.Rodrigues(R)[0].ravel(), tv.ravel() - R @ self.floor[:3, 3], 0., 0.]
+
+    def _fit(self, present, pixels, K, dist, params):
+        # the two joint columns are zero when their tag is absent. Least
         # squares leaves those parameters at zero and they are never emitted.
         for iteration in range(11):
             R = cv2.Rodrigues(params[:3])[0]
@@ -231,7 +237,7 @@ class RigLayout:
             residual = (pixels - image.reshape(-1, 2)).ravel()
             if iteration == 10 or np.max(np.abs(residual)) < 1e-5:
                 break
-            # Chain the projection's translation derivatives with dXYZ/djoint.
+            # chain the projection's translation derivatives with dXYZ/djoint.
             d = np.zeros((3, 4, 3, 2))
             d[1, :, 0, 0], d[1, :, 1, 0] = -xyz[1, :, 1], xyz[1, :, 0]
             d[2, :, 1, 1] = 1

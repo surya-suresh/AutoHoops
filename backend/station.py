@@ -89,7 +89,7 @@ class Station:
         self.reason = reason
 
     def check_link(self, now):
-        # A stopped Pico cannot accept another command. Never try a late packet.
+        # a stopped Pico cannot accept another command. Never try a late packet.
         if self.sent_at is not None and now - self.sent_at >= firmware.WATCHDOG_MS / 1000 - USB_MARGIN_S:
             raise CameraPause("USB update window missed")
 
@@ -102,13 +102,13 @@ class Station:
         self.action = self.usb_ms = None
         self.reason = "Camera delayed / yaw held"
         if self.confirmed is None:
-            # Even Arm may have gone stale before the first write.
+            # even Arm may have gone stale before the first write.
             self.reset_session("Waiting for fresh camera. Arm again.")
             return
         self.check_link(now)
         if now - self.capture_at >= CAMERA_HOLD_S:
             raise CameraPause("Camera timeout")
-        # Discard the entire unissued PID step, including its filter input.
+        # discard the entire unissued PID step, including its filter input.
         self.camera_wait = True
         y = self.yaw
         y.interrupted = True
@@ -121,7 +121,7 @@ class Station:
             self.reason = "Camera delayed / yaw held"
 
     def resume_camera(self, item):
-        # Start from the last ACK, never from the discarded camera sample.
+        # start from the last ACK, never from the discarded camera sample.
         self.yaw = y = YawLoop(self.cfg, self.yaw.mapping, driven=True)
         y.armed = y.interrupted = y.waiting_yaw = y.tracking = True
         y.predictive = self.mode == "p"
@@ -154,7 +154,7 @@ class Station:
         return ""
 
     def observe_cup(self, item, continuous):
-        # The moving lever can hide a previously confirmed ball. Only the
+        # the moving lever can hide a previously confirmed ball. Only the
         # parked cup can establish either a new ball or an empty reset.
         y = self.yaw
         launcher = item.state.get("launcher") or {}
@@ -186,7 +186,7 @@ class Station:
             return False
         required = self.cfg["ball"]["present_frames"]
         window = required + self.cfg["ball"]["unknown_allowance"]
-        # Unknown frames age out old hits but cannot authorize a preload.
+        # unknown frames age out old hits but cannot authorize a preload.
         if ball is False:
             self.cup_history = ()
         else:
@@ -220,12 +220,12 @@ class Station:
         if key in ("h", "p") and self.phase in ("rest", "off"):
             self.mode = key
             self.aligned_at = None
-        # Arm at measured yaw, then enter the requested tracking mode.
+        # arm at measured yaw, then enter the requested tracking mode.
         yaw_key = self.mode if y.armed else None
         if key == "a" and not y.armed and tag_observed(item.state):
             yaw_key = "a"
             self.notice = ""
-        # Continue estimating hoop motion while parked. Start PID on the first
+        # continue estimating hoop motion while parked. Start PID on the first
         # frame after GP1 acknowledges preload, including in manual mode.
         hold_yaw = self.phase in ("off", "parking", "rest", "fired", "returning") or key == "r"
         pulse = y.update(item, now, yaw_key, hold_position=hold_yaw)
@@ -326,7 +326,7 @@ class Station:
 
 
 def run(panel, station, stream, connect, log, draw):
-    # Tk must stay on the main thread. Never put full-frame rendering in
+    # the Tk UI must stay on the main thread. Never put full-frame rendering in
     # the camera-to-Pico loop or queue old frames behind a slow repaint.
     frames = Latest()
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="station") as worker:
@@ -471,8 +471,7 @@ def main():
             source = program(mapping, cfg["yaw_tracking"]["ramp_ms"], stroke)
             def connect():
                 return ram_program(args.port, source, "dual")
-        pipe = vision.VisionPipeline(profile)
-        camera = LiveVision(vision.open_source(str(args.source), profile)[0], pipe, retry_reads=True)
+        camera = LiveVision.from_camera(args.source, profile, retry_reads=True)
         draw = vision.draw
     if args.collect:
         station.collection = Collection(folder / "collections" / log.stem)

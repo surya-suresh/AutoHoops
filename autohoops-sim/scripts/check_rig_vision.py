@@ -27,7 +27,7 @@ def evaluate(video=None, states=None):
     sim.set_shooting(True)
     cam = SimulatedCamera(sim=sim, mode="external", seed=23, ground_truth=False)
     drive, shot = sim.launchers["red"], sim.shot
-    pipeline = VisionPipeline(rig_config(simulated=True))
+    pipeline = VisionPipeline(rig_config(simulated=True), masks=False)
     pipeline.cfg["prediction"]["horizon_s"] = round(shot.forecast_s, 3)
     rows, writer = [], None
     try:
@@ -46,7 +46,7 @@ def evaluate(video=None, states=None):
                 ok, image = cam.read()
                 if not ok:
                     raise RuntimeError("Missing webcam frame")
-                # Only the camera image and timestamp go to the tracker.
+                # only the camera image and timestamp go to the tracker.
                 state, _ = pipeline.process(image, cam.timestamp)
                 if states is not None:
                     states.write(json.dumps(state, allow_nan=False) + "\n")

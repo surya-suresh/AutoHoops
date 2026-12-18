@@ -70,7 +70,6 @@ class SimulatedCamera:
         self._recorder = None
         self.timings = {}
 
-    # ------------------------------------------------------------- properties
     @property
     def fps(self):
         return float(self.cfg.get("fps", 30.0))
@@ -106,7 +105,6 @@ class SimulatedCamera:
         self.stop_recording()
         self._opened = False
 
-    # ----------------------------------------------------------- configuration
     def configure(self, changes: dict):
         """Deep-merge config changes (same schema as camera.yaml) and rebuild the model."""
         deep_update(self.cfg, changes)
@@ -130,7 +128,6 @@ class SimulatedCamera:
         d["fps"] = self.fps
         return d
 
-    # ------------------------------------------------------------------- clock
     def reset(self, seed: int | None = None, start_time: float | None = None):
         """Rewind to frame 0 (and optionally reseed noise + motion)."""
         if seed is not None:
@@ -174,7 +171,6 @@ class SimulatedCamera:
             self.frame_index = slot
         # external: someone else advances the simulation
 
-    # --------------------------------------------------------------- rendering
     def _render_plan(self):
         m = self.model
         key = (m.width, m.height, m.fx, m.fy, m.cx, m.cy, tuple(m.dist))
@@ -316,7 +312,6 @@ class SimulatedCamera:
             yield img, self.last_ground_truth
             k += 1
 
-    # ------------------------------------------------------ cv2-style get/set
     def get(self, prop):
         m = {
             cv2.CAP_PROP_FRAME_WIDTH: self.width, cv2.CAP_PROP_FRAME_HEIGHT: self.height, cv2.CAP_PROP_FPS: self.fps,
@@ -352,7 +347,6 @@ class SimulatedCamera:
             return False
         return True
 
-    # ---------------------------------------------------------------- output
     def overlay(self, img=None, gt=None, **kw):
         img = self.last_frame if img is None else img
         gt = self.last_ground_truth if gt is None else gt

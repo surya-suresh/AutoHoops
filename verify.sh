@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from any directory. All actuators are simulated.
+# run from any directory. All actuators are simulated.
 set -euo pipefail
 cd "$(dirname "$0")"
 PY="$PWD/autohoops-sim/.venv/bin/python"

@@ -24,7 +24,7 @@ class MeasuredRate:
             self.samples.popleft()
         if len(self.samples) < 3:
             return None
-        # Center the small time differences before fitting to avoid precision
+        # center the small time differences before fitting to avoid precision
         # loss when the host's monotonic clock has been running for days.
         avg_dt = sum(ts - t for ts, _ in self.samples) / len(self.samples)
         denom = sum((ts - t - avg_dt)**2 for ts, _ in self.samples)
@@ -83,7 +83,7 @@ class RimTracker:
         self.samples.append((t, np.asarray(pixel, float)))
         vx = vy = None
         if len(self.samples) == 3:
-            # A long slope window lags at reversals. Extrapolate halfway
+            # a long slope window lags at reversals. Extrapolate halfway
             # from the latest interval's mean velocity to its endpoint.
             (a, p), (b, q), (_, r) = self.samples
             previous = (q - p) / (b - a)
@@ -93,7 +93,7 @@ class RimTracker:
         hoop = dict(x_px=x, y_px=y, vx_px_s=vx or 0., vy_px_s=vy or 0.,
                     observed=True, age_s=0., velocity_ready=vx is not None,
                     measurement=dict(x_px=x, y_px=y, radius_px=None))
-        # Display diagnostic only. Station uses the cam model in backend.aim.
+        # display diagnostic only. Station uses the cam model in backend.aim.
         horizon = self.options['horizon_s']
         if vx is None or not 0 <= horizon <= self.options['max_horizon_s']:
             return hoop, None

@@ -110,8 +110,8 @@ def add_marker(M, mech, side):
     if len({mk["id"], court["id"], board["id"]}) != 3:
         raise ValueError("Court, backboard and launcher need distinct ArUco IDs")
 
-    # Same axes as the printed squares: right, up the page, out of the paper.
-    # Fit the paper to the inclined court rather than placing it on a level plane.
+    # same axes as the printed squares: right, up the page, out of the paper.
+    # fit the paper to the inclined court rather than placing it on a level plane.
     p = M.params
     c = p["base"]["court"]
     x0 = p["tower"]["depth"] / 2
@@ -122,7 +122,7 @@ def add_marker(M, mech, side):
     frame = frame @ Rz(-np.radians(court.get("rotation_cw_deg", 0)))
     _paper(M, {**mk, **court}, "court_marker_red", "court_red", frame, "aruco_court")
 
-    # The backboard overlay sits just in front of the LED and travels with the rim.
+    # the backboard overlay sits just in front of the LED and travels with the rim.
     face = T(p["hoop"]["board_thickness"] + .0008, board["y"], board["z"])
     face[:3, :3] = [[0, 0, 1], [1, 0, 0], [0, 1, 0]]
     face = face @ Rz(-np.radians(board.get("rotation_cw_deg", 0)))

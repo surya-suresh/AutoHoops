@@ -13,7 +13,7 @@ from statistics import median
 import sys
 from time import monotonic, sleep
 
-from ..config import ROOT, load_config, vision_config, vision_module
+from ..config import ROOT, load_config, vision_config
 from ..live import CALIBRATION, OUTPUT, profile_id
 from ..pico.servo_calibration import (CENTER_US, MAX_STEPS, NEGATIVE, POSITIVE,
                                      initial_steps, pulse_us, step_limit)
@@ -34,7 +34,7 @@ class Feedback:
     """Use only current camera measurements. Standard GP1 jog also needs a visibly empty cup."""
 
     def __init__(self, zero=None, axis="yaw", neutral=None, manual=False, full_range=False):
-        # Preserve the original physical limits even when the 1500 us hold
+        # preserve the original physical limits even when the 1500 us hold
         # after reattaching the horn has a different measured angle.
         self.original = zero
         self.zero = zero if neutral is None else neutral
@@ -193,7 +193,7 @@ def step_allowed(steps, direction, delta, limit=MAX_STEPS):
     target = steps + direction
     if abs(target) > limit:
         return False
-    # Near the measured limit only allow a smaller command magnitude.
+    # near the measured limit only allow a smaller command magnitude.
     return abs(delta) < INWARD_ONLY or abs(target) < abs(steps)
 
 
@@ -312,7 +312,7 @@ class HeldRamp:
             self.direction = direction
             self.previous = now
             self.fraction = 0.
-            return 1  # Start a new hold with a fine nudge.
+            return 1  # start a new hold with a fine nudge.
         dt = now - self.previous
         if dt < .020 - 1e-9:
             return 0
@@ -398,7 +398,7 @@ def keyboard(screen, stream, feedback, args, log, snapshot=None):
                 delta = feedback.check(now)
                 if smooth and last_frame <= last_cmd:
                     feedback.history.clear()
-                # Do not evaluate a return using a frame captured before the
+                # do not evaluate a return using a frame captured before the
                 # command. Keep the absolute measured limits live throughout.
                 settling = last_cmd != armed_at or feedback.press
                 if (not feedback.manual and steps == 0 and abs(delta) > 1.5
@@ -469,7 +469,7 @@ def keyboard(screen, stream, feedback, args, log, snapshot=None):
                     link.request(cmd)
                 steps = target
                 if smooth:
-                    # A held calibration must use only frames after this command.
+                    # a held calibration must use only frames after this command.
                     feedback.history.clear()
                 last_usb = last_cmd = monotonic()
                 if cmd == "A":
@@ -585,7 +585,7 @@ def main(axis="yaw"):
     args.profile = fingerprint
     if args.mode != "reference":
         ref = json.loads(path.read_text())
-        # The first GP0 recordings predate the axis field.
+        # the first GP0 recordings predate the axis field.
         if ref.get("axis", "yaw") != axis or ref["profile"] != fingerprint or not math.isfinite(ref["zero_deg"]):
             raise RuntimeError("Use the camera and calibration from the original reference.")
         if args.mode == "align-detached":
@@ -602,10 +602,7 @@ def main(axis="yaw"):
             print(f"Arming immediately commands {args.start_us} µs. Only arm if safe for this linkage.")
         elif ref.get("aligned_us") != CENTER_US:
             raise RuntimeError("Establish servo neutral with align-detached before jogging.")
-    v = vision_module()
-    pipeline = v.VisionPipeline(cfg)
-    camera, _ = v.open_source(str(args.source), cfg)
-    with LiveVision(camera, pipeline) as stream:
+    with LiveVision.from_camera(args.source, cfg) as stream:
         if args.mode == "reference":
             return record_center(stream, path, fingerprint, axis)
         jog(args, stream, ref["zero_deg"], ref.get("neutral_deg"))

@@ -19,7 +19,7 @@ def rig_observed(state):
     if "marker_yaw_deg" in launcher and "hoop_status" in rig:
         return (rig.get("hoop_status") == "tracked" and launcher.get("status") == "tracked"
                 and _finite(launcher.get("marker_yaw_deg")))
-    # Legacy recordings have only a joint status and no separate measurements.
+    # legacy recordings have only a joint status and no separate measurements.
     return rig.get("status") == "tracked"
 
 
@@ -59,20 +59,20 @@ class YawPID:
         self.restart_dwell()
         if not dt:
             return self.command
-        # Do not catch up a skipped camera frame with a larger jump.
+        # do not catch up a skipped camera frame with a larger jump.
         dt = min(dt, .04)
         accel = self.tracking["accel_deg_s2"]
         tau = self.tracking["smoothing_s"]
-        # Correct persistent bias only. Large errors during a reversal are
+        # correct persistent bias only. Large errors during a reversal are
         # mostly servo delay and should not wind up the integrator.
-        # A stationary hoop can leave a larger steady servo calibration bias.
-        # Wait for the launcher and command to slow before learning it.
+        # a stationary hoop can leave a larger steady servo calibration bias.
+        # wait for the launcher and command to slow before learning it.
         slow = max(abs(self._velocity), abs(self.command_rate)) <= self.settle_rate
         if integrate and (abs(self.error) < 2 * self.tolerance or (stationary and slow)):
             self.i = _clamp(self.i + self.ki * self.error * dt, self.i_limit)
         distance = _clamp(preview + self.p + self.i + self.d, self.limit) - self.command
         speed = -math.expm1(-dt / tau) * distance / dt
-        # Reserve enough distance to brake into the next reversal.
+        # reserve enough distance to brake into the next reversal.
         half_step = .5 * accel * dt
         brake = math.sqrt(2 * accel * abs(distance) + half_step**2) - half_step
         wanted = _clamp(speed, min(self.rate, brake))
@@ -86,7 +86,7 @@ class YawPID:
         self.error = target - measured
         self.p = self.kp * self.error
         if self._last_t is None:
-            # Start the outer loop at the observed angle, with no derivative kick.
+            # start the outer loop at the observed angle, with no derivative kick.
             self.command = _clamp(measured, self.limit)
             dt = 0.
         else:
@@ -103,11 +103,11 @@ class YawPID:
             return self._track(preview, dt, integrate, stationary)
         self.command_rate = 0.
 
-        # Even a tiny target change resets the Pico's settling clock. Hold the
+        # even a tiny target change resets the Pico's settling clock. Hold the
         # last command in tolerance and keep testing the new measured error.
         if abs(self.error) <= self.tolerance:
-            # A delayed servo can pass through the target still moving fast.
-            # Require low measured speed throughout the entire dwell.
+            # a delayed servo can pass through the target still moving fast.
+            # require low measured speed throughout the entire dwell.
             if abs(self._velocity) > self.settle_rate:
                 self.restart_dwell()
             elif self._aligned_at is None:
@@ -118,7 +118,7 @@ class YawPID:
             requested = target + self.p + candidate + self.d
             step = _clamp(requested - self.command, self.rate * dt)
             self.command = _clamp(self.command + step, self.limit)
-            # Integrate only if neither saturation nor slew limits would wind up
+            # integrate only if neither saturation nor slew limits would wind up
             # the controller, or if this update unwinds an existing correction.
             if (requested - self.command) * self.error <= 1e-9:
                 self.i = candidate

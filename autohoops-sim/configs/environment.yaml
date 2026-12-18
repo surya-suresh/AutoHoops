@@ -1,4 +1,4 @@
-# Indoor tabletop environment. World frame: origin on the table top at the product
+# indoor tabletop environment. World frame: origin on the table top at the product
 # centre, +Z up (floor at z = -table.height), +X toward the red launcher.
 seed: 0
 randomize_textures: false

@@ -27,7 +27,7 @@ def number(r,k):
 
 
 def label(t,raw,split):
-    # Future tag measurements only. Neither interpolation endpoint may cross a split.
+    # future tag measurements only. Neither interpolation endpoint may cross a split.
     keep = np.flatnonzero(np.isfinite(raw))
     j = np.searchsorted(t[keep],t+.466)
     left = keep[np.maximum(j-1,0)]
@@ -59,7 +59,7 @@ def evaluate(folder,out):
         assert r['origin_s']==f[j]['time_s'] and r['forecast_mm']==f[j]['forecast_mm']
         assert r['outcome'] in ('make','miss')
         assert [(v['shot_id'],v['event']) for v in e[2*i:2*i+2]]==[(str(i+1),'fire'),(str(i+1),r['outcome'])]
-    # Use quiet midpoints between fire events for the frame-level partition.
+    # use quiet midpoints between fire events for the frame-level partition.
     edges=[float((t[idx[n-1]]+t[idx[n]])/2) for n in (20,50,100)]
     split=np.searchsorted(edges,t)
     part=split[idx]
@@ -76,13 +76,13 @@ def evaluate(folder,out):
     base=abs(rail-future)
     b=(split==2)&np.isfinite(err)&np.isfinite(base)
     yaw=np.abs(col('yaw_deg')[idx]+np.degrees(np.arctan(pred[idx]/230)))
-    # Sensitivity only: a raw tag bearing can survive a controller hold.
+    # sensitivity only: a raw tag bearing can survive a controller hold.
     raw=-230*np.tan(np.radians(deg))
     ok=np.isfinite(rail)
     np.testing.assert_allclose(raw[ok],rail[ok],atol=1e-8)
     alt=abs(pred-label(t,raw,split))[idx]
     aq,_=radius(alt[(part==1)&np.isfinite(alt)])
-    # Manual review of the camera frames for this recording, retaining all raw labels.
+    # manual review of the camera frames for this recording, retaining all raw labels.
     no_ball = np.isin(np.arange(1,len(s)+1),[80,85,100])
     assert [s[i]['frame'] for i in np.flatnonzero(no_ball)] == ['10939', '11768', '15298']
     assert not made[no_ball].any()

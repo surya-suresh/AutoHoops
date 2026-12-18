@@ -118,7 +118,7 @@ def vision_config(cfg, simulated, calibration=None):
         saved = vision.read_config(calibration)
         if "launcher" not in saved or "references" not in saved:
             raise ValueError("Calibrate with the three-marker --rig profile")
-        # Older calibrations predate the separate lever, cup and velocity settings.
+        # older calibrations predate the separate lever, cup and velocity settings.
         _merge(v, saved, strict=False)
     if "matrix" in v["camera"] and any(camera[k] != v["camera"][k] for k in ("width", "height")):
         raise ValueError("Control resolution differs from lens calibration. Match the profile or recalibrate.")

@@ -99,7 +99,7 @@ class RigPose:
         return uv.reshape(-1, 2)
 
     def fit(self, q):
-        # Gauss-Newton in one dimension, starting at home for every observation.
+        # use Gauss-Newton in one dimension, starting at home for every observation.
         yaw = 0.
         for _ in range(6):
             uv = self.project(self.corners, yaw)
@@ -112,7 +112,7 @@ class RigPose:
         return yaw, float(rms)
 
 
-# Rev3.3 product.yaml dimensions in the turntable frame at rest. The cup is
+# rev3.3 product.yaml dimensions in the turntable frame at rest. The cup is
 # independent of the tag. Project a family of possible lever angles each frame.
 HINGE = np.array([-0.0369, 0, 0.0209 + 0.0174])
 CUP_X = 0.0258
@@ -132,11 +132,11 @@ def lever_sweep(points):
                      for a in ANGLES])
 
 
-# Omit the centre of the rounded lip where the tab meets the cam.
+# omit the centre of the rounded lip where the tab meets the cam.
 lip = UNIT_CIRCLE[(abs(CIRCLE) > 0.55) & (abs(CIRCLE) < np.pi / 2)] * 0.0183
 lip[:, 0] += 0.0454 - 0.0183
 LIP = lever_sweep(np.column_stack((lip, top_z(lip[:, 0]))))
-# The empty cup shows both edges of the 4.5 mm plate. Fitting just its
+# the empty cup shows both edges of the 4.5 mm plate. Fitting just its
 # top can mistake the lower silhouette for a few degrees of depression.
 LIP_EDGES = np.concatenate((LIP, lever_sweep(LIP[0] - [0, 0, .0045])), axis=1)
 BALL = lever_sweep([CUP_X, 0, top_z(CUP_X) + np.sqrt(BALL_R**2 - 0.0116**2)])
@@ -156,9 +156,9 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
     radius = BALL_R * np.diag(pose.K)[:2] / depth[:, None]
     circles = radius[:, None, :] * UNIT_CIRCLE
     edge = pose.project(LIP_EDGES.reshape(-1, 3) + pose.lever_offset, yaw).reshape(len(ANGLES), -1, 2)
-    # Near the frame boundary the underside of the fully depressed lever
+    # near the frame boundary the underside of the fully depressed lever
     # can leave the image even though the cup and ball are completely visible.
-    # Compare the same lip samples at every angle, never padded pixels.
+    # compare the same lip samples at every angle, never padded pixels.
     visible = ((edge >= 4) & (edge < np.array(frame.shape[1::-1]) - 4)).all(axis=(0, 2))
     points = np.vstack([(uv[:, None] + circles).reshape(-1, 2), edge[:, visible].reshape(-1, 2)])
     x, y, w, h = cv2.boundingRect(points.astype(np.float32))
@@ -169,7 +169,7 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
     def sample(image, coords):
         return cv2.remap(image, (coords - [x, y]).astype(np.float32), None, cv2.INTER_LINEAR)
 
-    # Only score saturation in the projected cup. A ball on the court and the
+    # only score saturation in the projected cup. A ball on the court and the
     # orange rails must not count as a loaded ball.
     patch = hsv[y:y+h, x:x+w]
     orange = hsv_mask(patch, cup.get('orange', ball_cfg))
@@ -180,7 +180,7 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
     orange_fraction = sample(orange, inside).mean(axis=1) / 255
     red_fraction = sample(red, inside).mean(axis=1) / 255
     if preview:
-        # A dark seam can cross an entire sample ring on the real ball.
+        # a dark seam can cross an entire sample ring on the real ball.
         inner = uv[:, None] + .4 * circles
         orange_fraction = (orange_fraction + sample(orange, inner).mean(axis=1) / 255) / 2
         red_fraction = (red_fraction + sample(red, inner).mean(axis=1) / 255) / 2
@@ -190,7 +190,7 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
         edge = uv[:, None] + circles
     elif (orange_fraction.max() < cup.get('loaded_min_orange', .45)
           and red_fraction.max() >= cup.get('empty_min_red', .55)):
-        # On departure the ball can still cover part of the cup while the
+        # on departure the ball can still cover part of the cup while the
         # red lip is clearly visible. Fit the lip independently of occupancy.
         loaded = False if orange_fraction.max() < cup.get('empty_max_orange', .23) else None
     else:
@@ -203,11 +203,11 @@ def read_lever(frame, hsv, pose, yaw, ball_cfg, launcher_cfg=None):
         gradients = sample(magnitude, edge)
         scores = gradients.mean(axis=1)
         if preview:
-            # The sharp red lip also fits part of the circle. Weight the
+            # the sharp red lip also fits part of the circle. Weight the
             # outline by the amount of orange it encloses.
             scores = np.minimum(gradients, 300.).mean(axis=1) * orange_fraction
     else:
-        # The lower edge can be hidden by the housing at low camera angles.
+        # the lower edge can be hidden by the housing at low camera angles.
         top_mask, bottom_mask = np.split(visible, 2)
         if min(top_mask.mean(), bottom_mask.mean()) < 2 / 3:
             return None, None, None
@@ -232,13 +232,13 @@ def rest_cup_evidence(hsv, pose, yaw, cup, orange_cfg, outline):
         return None
     center, lip = pose.project(np.array([ball, CUP[0] + pose.lever_offset]), yaw)
     if outline is not None:
-        # Only the raw, current circular match from near_cup_ball qualifies.
-        # A general tracker detection (or a coasted prediction) is insufficient.
+        # only the raw, current circular match from near_cup_ball qualifies.
+        # a general tracker detection (or a coasted prediction) is insufficient.
         if np.linalg.norm(center - [outline.x, outline.y]) <= .75 * radius:
             return True
         return None
-    # Require visible red plastic and little orange across the whole seat.
-    # A missing outline by itself says nothing about whether the cup is empty.
+    # require visible red plastic and little orange across the whole seat.
+    # a missing outline by itself says nothing about whether the cup is empty.
     x, y = np.rint(lip).astype(int)
     r = int(np.ceil(radius * 1.2))
     if x < r or y < r or x+r >= hsv.shape[1] or y+r >= hsv.shape[0]:
@@ -264,7 +264,7 @@ def near_cup_ball(frame, hsv, pose, yaw, orange_cfg):
     if not 6 <= radius <= min(frame.shape[:2]) / 4:
         return None
     margin = int(np.ceil(2 * radius)) + 3
-    # The search box can cross the image edge even with a fully visible
+    # the search box can cross the image edge even with a fully visible
     # ball. Keep only candidates with all contrast and edge samples in view.
     size = np.array(frame.shape[1::-1])
     origin = np.rint(center).astype(int)
@@ -286,7 +286,7 @@ def near_cup_ball(frame, hsv, pose, yaw, orange_cfg):
         q = centers[:, None] + ring * scale
         return cv2.remap(image, q.astype(np.float32), None, cv2.INTER_LINEAR).mean(axis=1)
 
-    # Seams split the orange contour. Check two rings inside the expected
+    # seams split the orange contour. Check two rings inside the expected
     # ball, contrast against its surroundings and a circular outer edge.
     inside = (sample(orange, .4) + sample(orange, .7)) / 510
     contrast = inside - sample(orange, 1.2) / 255
@@ -371,7 +371,7 @@ class LauncherTracker:
         return Detection(float(x), float(y), float(radius), float(np.pi * radius**2), 1.)
 
     def phase(self, angle, t):
-        # Release is one observed transition. Never infer it across a dropout.
+        # release is one observed transition. Never infer it across a dropout.
         if self.last_t is None or not 0 < t - self.last_t <= self.cfg['launcher']['max_gap_s']:
             self.pressed = False
         if angle is None:
@@ -383,7 +383,7 @@ class LauncherTracker:
             self.pressed = True
         elif angle <= self.release_deg and self.pressed:
             self.pressed = False
-            # Consumers may not read the single frame labeled 'release'.
+            # consumers may not read the single frame labeled 'release'.
             self.last_release_t_s = t
             return 'release'
         return 'press' if self.pressed else 'rest'
@@ -406,7 +406,7 @@ class LauncherTracker:
                 if court is not None:
                     relative = np.linalg.solve(court, marker)
                     state['T_court_marker'] = relative.tolist()
-                    # Undo the court paper's rotation and slope. This needs
+                    # undo the court paper's rotation and slope. This needs
                     # neither the pivot location nor any hoop or lever cues.
                     axes = self.layout.floor[:3, :3] @ relative[:3, :3]
                     heading, tilt = marker_heading(axes, self.yaw_reference)
@@ -417,7 +417,7 @@ class LauncherTracker:
                     yaw, rms = fit_marker_yaw(self.paper, q, self.K, self.dist, camera_rotation,
                                               self.yaw_reference, heading, marker[:3, 3])
                     state['marker_yaw_error_px'] = rms
-                    # Prefer the low-noise one-axis estimate. Small changes
+                    # prefer the low-noise one-axis estimate. Small changes
                     # in paper tilt can spoil its corner residual while both
                     # individual tag orientations are still well measured.
                     if rms is not None and rms <= cfg['max_error_px']:
@@ -430,7 +430,7 @@ class LauncherTracker:
                         state.update(marker_yaw_deg=yaw, yaw_source=source)
                         return court @ np.linalg.inv(self.layout.floor)
         except (cv2.error, np.linalg.LinAlgError):
-            # A direct pose can fail at grazing angles. Keep the measured corners.
+            # a direct pose can fail at grazing angles. Keep the measured corners.
             return
 
     def update(self, frame, hsv, t):
@@ -447,14 +447,14 @@ class LauncherTracker:
         q = tags.get(cfg['id'])
         court_pose = self._observe_marker(state, tags) if q is not None else None
         if court_pose is not None:
-            # A calibrated pair can refine the cup projection. A bad mount
+            # a calibrated pair can refine the cup projection. A bad mount
             # fit must not veto the tag heading or couple the cup to the hoop.
             pair = self.rig['T_camera_base_launcher']
             if pair is not None and cfg.get('calibration_mode') != 'single_view':
                 court_pose = pair
             self.pose = RigPose(self.cfg, court_pose)
         elif q is not None and self.layout and self.layout.ids[0] in tags:
-            # Never substitute a stored zero for a failed current measurement.
+            # never substitute a stored zero for a failed current measurement.
             self.pose = None
             state['status'] = 'rejected'
         if q is not None and self.pose is not None:
@@ -469,7 +469,7 @@ class LauncherTracker:
                 state.update(status='tracked', pivot_camera_m=self.pose.pivot.tolist(), yaw_deg=yaw,
                              ball_in_cup=loaded, lever_deg=angle, cup_px=cup)
         state['lever'] = self.phase(state['lever_deg'], t)
-        # Only the current image can confirm the hold. A servo command or the
+        # only the current image can confirm the hold. A servo command or the
         # hysteresis of phase() alone is insufficient evidence of lever travel.
         state['preload_observed'] = (state['ball_in_cup'] is True and state['lever'] == 'press'
                                      and self.preload_min_deg <= state['lever_deg'] <= self.preload_max_deg)

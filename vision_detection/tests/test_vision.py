@@ -5,13 +5,24 @@ from unittest.mock import Mock, patch
 import cv2,numpy as np
 from detection import detect, color_mask
 from tracking import RimTracker
-from vision import main, rig_config
+from vision import VisionPipeline, main, rig_config
 from vision import read_config
 from shot import ShotEstimator
 from calibrate import sample_hsv
 CFG = rig_config()
 
 class VisionTests(unittest.TestCase):
+    def test_disabled_preview_preserves_state_and_skips_idle_masks(self):
+        cfg = rig_config(simulated=True)
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        expected, masks = VisionPipeline(cfg).process(frame, 0.)
+        self.assertEqual(len(masks), 2)
+        with patch('vision.color_mask') as preview:
+            actual, masks = VisionPipeline(cfg, masks=False).process(frame, 0.)
+            preview.assert_not_called()
+        self.assertIsNone(masks)
+        self.assertEqual(actual, expected)
+
     def test_reject_color_profile(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'old.json'

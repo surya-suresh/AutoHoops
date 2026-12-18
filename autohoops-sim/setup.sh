@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup on macOS (Apple Silicon). Installs sim and vision dependencies
+# one-time setup on macOS (Apple Silicon). Installs sim and vision dependencies
 # into a shared .venv and runs simulator, vision and backend tests.
 set -euo pipefail
 cd "$(dirname "$0")"

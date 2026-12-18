@@ -32,7 +32,7 @@ class CheckerboardTests(unittest.TestCase):
                 size, corners = detect_board(frame)
                 self.assertEqual(size, (max(cols, rows)-1, min(cols, rows)-1))
                 self.assertEqual(len(corners), (cols-1)*(rows-1))
-                # Rescaled corners must still be on the raw camera pixel grid.
+                # rescaled corners must still be on the raw camera pixel grid.
                 points = corners.reshape(-1, 2)
                 np.testing.assert_allclose(points.min(axis=0), [687.5-cols*24, 407.5-rows*24], atol=.2)
                 painted = draw_board(frame.copy(), size, corners, captured=0)

@@ -39,7 +39,7 @@ class RigCheck:
             tag = dict(id=key, size_mm=1000 * ref['size_m'], status=rejected.get(key, 'missing'))
             if key in detected:
                 q = tags[key] = detected[key]
-                # Intersect diagonals to find the projected center under perspective.
+                # intersect diagonals to find the projected center under perspective.
                 a, b, c, d = np.column_stack((q, np.ones(4)))
                 p = np.cross(np.cross(a, c), np.cross(b, d))
                 tag.update(status='seen', corners_px=q.tolist(), center_px=(p[:2] / p[2]).tolist(),
@@ -54,7 +54,7 @@ class RigCheck:
             row['fit'] = 'uncalibrated / pixels only'
         elif row['pair']:
             result = self.layout.estimate(tags)
-            # A two-tag fit is partial for control, even when the rail estimate is good.
+            # a two-tag fit is partial for control, even when the rail estimate is good.
             row['rms_px'] = result['error_px']
             row['fit'] = result['status']
             if result['T_base_rim'] is not None:
@@ -73,7 +73,7 @@ class RigCheck:
         except cv2.error:
             return
         if floor is not None and board is not None:
-            # Metric cross-check in the printed court tag's frame. This is
+            # metric cross-check in the printed court tag's frame. This is
             # deliberately independent of the nominal CAD mount centers.
             relative = np.linalg.inv(floor) @ board
             row.update(T_court_backboard=relative.tolist(),

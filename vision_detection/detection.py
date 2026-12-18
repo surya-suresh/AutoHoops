@@ -3,6 +3,9 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+ELLIPSE = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+
+
 @dataclass(frozen=True)
 class Detection:
     x: float
@@ -30,14 +33,13 @@ def color_mask(hsv, cfg):
         H,W = hsv.shape[:2]
         if x < 0 or y < 0 or w <= 0 or h <= 0 or x+w > W or y+h > H:
             raise ValueError('ROI must lie inside actual frame dimensions')
-        # Opening and closing each apply two 3x3 operations. Keep the four
+        # opening and closing each apply two 3x3 operations. Keep the four
         # pixels of context that can affect a result at the crop boundary.
         left, top = max(0, x-4), max(0, y-4)
         hsv = hsv[top:y+h+4, left:x+w+4]
     mask = hsv_mask(hsv, cfg)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3,3))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, ELLIPSE)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, ELLIPSE)
     if roi is None:
         return mask
     restricted = np.zeros((H,W), np.uint8)
@@ -48,9 +50,9 @@ def color_mask(hsv, cfg):
 def detect(hsv, cfg, expected=None, *, background=None):
     mask = color_mask(hsv, cfg)
     if background is not None:
-        # Separate a ball in flight from the stationary orange rails and spares.
+        # separate a ball in flight from the stationary orange rails and spares.
         mask = cv2.subtract(mask, background)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, None)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     candidates = []
     ox,oy = cfg.get('offset_px',[0,0])

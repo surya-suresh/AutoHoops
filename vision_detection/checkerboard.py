@@ -10,12 +10,12 @@ MIN_VIEWS = 10
 def detect_board(frame, requested=None):
     """Return the detected grid and subpixel corners in native image coordinates."""
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    # Bound the cost of a live search, then refine against the original pixels.
+    # bound the cost of a live search, then refine against the original pixels.
     scale = min(1., 800 / max(gray.shape))
     small = gray
     if scale < 1:
         small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    # SB can match a subset of a larger pattern. Always check the PDF first,
+    # the SB detector can match a subset of a larger pattern. Always check the PDF first,
     # even when the session is locked to the iPad.
     sizes = BOARDS if requested is None or requested in BOARDS else (requested,)
     for size in sizes:

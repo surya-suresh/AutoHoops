@@ -45,7 +45,7 @@ class YawLoop:
             raise ValueError("Calibrated range must include straight ahead")
         self.max_age = min(cfg["communication"]["max_age_ms"], firmware.WATCHDOG_MS) / 1000
         self.filter = YawFilter(cfg["yaw_filter"], self.max_age)
-        # Interpolating the position over one frame delays its midpoint.
+        # interpolating the position over one frame delays its midpoint.
         self.filter.delay += cfg["yaw_tracking"]["ramp_ms"] / 2000
         self.driven = driven
         self.estimate = None
@@ -144,7 +144,7 @@ class YawLoop:
                 return self._hold(item.read_s, "Waiting for hoop tag 2")
             self.target = aim
         if hold_position:
-            # Never remap camera jitter into motion. Reuse the exact PWM
+            # never remap camera jitter into motion. Reuse the exact PWM
             # setpoint for heartbeats and restart the next shot without windup.
             if self.pulse is None:
                 self.pulse = self.mapping.pulse(self.measured)
@@ -164,7 +164,7 @@ class YawLoop:
         self.target = min(self.high, max(self.low, self.target))
         self.reference = min(self.high, max(self.low, self.reference))
         self.last_good = item.read_s
-        # Always arm at the actual camera angle. A prediction alone never
+        # always arm at the actual camera angle. A prediction alone never
         # enters this branch or refreshes the independent yaw timeout.
         feedback = self.measured if self.pid.command is None else self.estimate
         integrate = not self.interrupted and (not self.tracking or self.follow.source != "cycle")
@@ -196,7 +196,7 @@ def simulated_frame(t, index, angle, *, cycle=None, elapsed=0.):
     offset = .03 * math.sin(2.2 * t) if cycle is None else float(cycle.offset(elapsed))
     rig = dict(hoop_offset_m=offset, hoop_status="tracked",
                T_base_rim=[[-1, 0, 0, -.23], [0, -1, 0, 0], [0, 0, 1, .17], [0, 0, 0, 1]])
-    # Reproduce the fast return with no tag or rim for about five frames.
+    # reproduce the fast return with no tag or rim for about five frames.
     if cycle is not None and 1.14 <= elapsed % cycle.times[-1] < 1.30:
         rig = dict(hoop_status="missing")
     state = dict(launcher=dict(marker_yaw_deg=angle, status="tracked"), rig=rig)

@@ -57,7 +57,6 @@ class Simulation:
         self.led_text = {s: self.product_cfg["graphics"].get(f"display_text_{s}", "00") for s in SIDES}
         self.apply()
 
-    # ------------------------------------------------------------------ motion
     def _init_motion(self):
         mc = self.motion_cfg
         self.motion = HoopMotion(mc)
@@ -111,7 +110,6 @@ class Simulation:
             m.set_manual(s)
         self.apply()
 
-    # -------------------------------------------------------------- kinematics
     def carriage_to_world(self, side: str, s: float | None = None) -> np.ndarray:
         h = self.product.hoops[side]
         s = self.hoop_offset(side) if s is None else s
@@ -136,7 +134,6 @@ class Simulation:
             "rim_inner_diameter_m": 2 * h.rim_inner_radius, "rim_outer_diameter_m": 2 * h.rim_outer_radius,
         }
 
-    # -------------------------------------------------------------------- time
     def set_shooting(self, enabled):
         """Load a red ball in the cup, or restore it to its original position."""
         if enabled == (self.shot is not None):
@@ -232,7 +229,6 @@ class Simulation:
             m.reset()
         self.apply()
 
-    # ------------------------------------------------------------- environment
     def set_environment_config(self, cfg: dict, seed: int | None = None):
         self.env_cfg = copy.deepcopy(cfg)
         self.env = build_environment(self.env_cfg, seed)

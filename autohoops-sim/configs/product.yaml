@@ -1,5 +1,5 @@
-# Dimensions, colours and materials of the EastPoint Movin' Hoops tabletop game.
-# Units are metres (and degrees where noted). The 3D model is rebuilt from this
+# dimensions, colours and materials of the EastPoint Movin' Hoops tabletop game.
+# units are metres (and degrees where noted). The 3D model is rebuilt from this
 # file every time the app starts; run `./launch.sh assets` to export it as GLB.
 
 overall:
@@ -29,7 +29,7 @@ base:
   rail_top_at_tower: 0.046  # side walls rise toward the black tower
   wall_thickness: 0.0025
   deck_thickness: 0.004
-  # Plan outline of the launcher end, relative to the launcher's yaw axis (x toward the
+  # plan outline of the launcher end, relative to the launcher's yaw axis (x toward the
   # player, half the outline, mirrored in y). From the underside photos. The base tapers
   # in a straight line from overall.width at the tower to the first point.
   end_outline: [[-0.057, 0.0755], [-0.020, 0.0725], [0.015, 0.0675], [0.038, 0.053], [0.048, 0.038], [0.053, 0.020], [0.0545, 0.0]]
@@ -45,7 +45,7 @@ base:
     z_at_tower: 0.033   # court insert below the rails, estimated from overhead views
     z_at_end: 0.015
 
-# Launcher and tray based on mechanism-rev3.3 (25c63da). Side views in IMG_1023
+# launcher and tray based on mechanism-rev3.3 (25c63da). Side views in IMG_1023
 # and IMG_1025 suggest a steeper resting plate. Heights remain estimates.
 # x is measured from the yaw axis toward the player. Keys ending in _z in the lever and
 # hinge blocks are heights above the deck (base.rim_height).
@@ -91,14 +91,14 @@ launcher:
     post_x: 0.0115
     max_drop: 0.0124        # hand-pressed tab travel (rev 3.3 photos, +-3.5 mm; the hard stop was not seen)
 
-# The fitted rig uses the deck and lever contact profile from assets/mechanism/mechanism.json.
-# The optional assembly raises the whole game
+# the fitted rig uses the deck and lever contact profile from assets/mechanism/mechanism.json.
+# the optional assembly raises the whole game
 # by 45 mm, which changes every camera view and label. Switch it on here or
 # start with ./launch.sh mechanism.
 mechanism:
   enabled: false
   sides: [red]              # launchers fitted with the servos
-  # Local in-plane rotation is clockwise facing the print. With the hoop up,
+  # local in-plane rotation is clockwise facing the print. With the hoop up,
   # the printed top of ID 6 points left. Match vision_detection/config_rig.json.
   reference_markers:
     court: {id: 6, size_m: 0.040, quiet_m: 0.008, rotation_cw_deg: -90, x: 0.155, y: 0.0}
@@ -106,7 +106,7 @@ mechanism:
   yaw_rate_deg_s: 120       # servo slew rates used for the animation
   press_rate_deg_s: 150
   return_rate_deg_s: 300
-  nose: S12                 # S12 (first) | M15 (backup) | L18 (not printed); the printed noses are interchangeable
+  nose: S12                 # use S12 (first) | M15 (backup) | L18 (not printed); the printed noses are interchangeable
   adjust: {fx: 0, fy: 0, fz: -2, yx: 0, yy: 0, beam_spacer: 2}   # mm, see fabrication/README.md
 
 hoop:
@@ -118,12 +118,12 @@ hoop:
   board_corner_radius: 0.012
   board_gap: 0.003          # gap between the board and the tower face
   display:
-    width: 0.036            # LED window
+    width: 0.036            # front LED window
     height: 0.024
     center_from_bottom: 0.067
     frame_margin: 0.007     # red frame around the window
   rim:
-    outer_diameter: 0.059    # IMG_1018 to IMG_1020
+    outer_diameter: 0.059    # see IMG_1018 to IMG_1020
     radial_width: 0.0050    # ring thickness seen from above
     band_height: 0.0060
     top_z: 0.1700           # rim top above the table
@@ -157,15 +157,15 @@ side_nets:
   lattice_bar_thickness: 0.0025
 
 balls:
-  diameter: 0.025           # IMG_1017, approximate after perspective correction
+  diameter: 0.025           # estimated from IMG_1017 after perspective correction
   mass_g: 3.0               # provisional grams per ball, replace after weighing (null for per-gram results)
   count: 8
   placed_on_court: 5        # balls resting in the red lane
   placed_on_court_blue: 3
   in_cup: []                # sides with a ball waiting in the launcher cup, e.g. [red]
 
-# Fixed release calibration in SI units. See outputs/launch_calibration.
-# These are independent of subsequent changes to the hoop or lever geometry.
+# fixed release calibration in SI units. See outputs/launch_calibration.
+# these are independent of subsequent changes to the hoop or lever geometry.
 shot:
   forward_mps: 0.707
   up_mps: 2.066

@@ -102,7 +102,7 @@ def dashboard(kind, item, s, history, now, draw):
             box(20, 60, 723, 99, BG)
             text("STALE IMAGE   /   Waiting for fresh camera", 40, 87, .62, GOLD, 2)
     else:
-        # Top view of the simulated angular targets and launcher.
+        # top view of the simulated angular targets and launcher.
         text("SIMULATED AIM   /   ANGLES MAGNIFIED", 45, 95, .48, SOFT)
         for i in range(-15, 16, 5):
             x = 372 - i * 18
@@ -234,7 +234,7 @@ class Panel:
         self.quit = True
 
     def label_shot(self, event):
-        # Bind to the displayed command so a delayed key cannot label another shot.
+        # bind to the displayed command so a delayed key cannot label another shot.
         with self.lock:
             if self.displayed_shot and self.pending is None:
                 self.pending = ((self.displayed_shot, event.keysym.lower()), monotonic())

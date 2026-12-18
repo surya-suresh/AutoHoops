@@ -44,7 +44,7 @@ def run(sim, cam, K, dist, yaws, cams=("parked", "full press")):
     L = sim.launchers[SIDE]; mk = sim.product.mechanism["marker"]; s = mk["size_m"]
     obj = np.array([[-s/2, s/2, 0], [s/2, s/2, 0], [s/2, -s/2, 0], [-s/2, -s/2, 0]], np.float32)
     det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, mk["dictionary"])), cv2.aruco.DetectorParameters())
-    R_T_M = marker_frame(mk)[:3, :3]                        # CAD: marker axes in the turntable frame
+    R_T_M = marker_frame(mk)[:3, :3]                        # from CAD: marker axes in the turntable frame
     a_M = R_T_M.T @ np.array([0, 0, 1.0])                   # yaw axis seen in the marker frame
     W_B = np.asarray(sim.renderer.nodes[f"launcher_{SIDE}"].world.matrix, float)
     R_W_C = cam.model.R_wc; c_W = cam.model.position       # extrinsics (from calibration in practice)

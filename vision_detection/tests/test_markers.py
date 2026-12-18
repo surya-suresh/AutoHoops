@@ -44,6 +44,19 @@ class ReferenceTests(unittest.TestCase):
             self.R = cv2.Rodrigues(np.array([.1, -.1, .2]))[0] @ self.R
             self.t += [.03, .005, .1]
 
+    def test_one_court_solve_per_frame_and_no_stale_seed(self):
+        tags = self.project()
+        with patch.object(cv2, 'solvePnP', wraps=cv2.solvePnP) as solve:
+            self.assertEqual(self.layout.estimate(tags)['status'], 'tracked')
+            solve.assert_called_once()
+            solve.return_value = False, None, None
+            failed = self.layout.estimate(tags)
+            self.assertEqual(solve.call_count, 2)
+            self.assertEqual(failed['hoop_status'], 'rejected')
+            self.assertEqual(failed['launcher_status'], 'rejected')
+            self.assertIsNone(failed['T_camera_base'])
+        self.assertEqual(self.layout.estimate(tags)['status'], 'tracked')
+
     def test_occluded_tags_never_reuse_old_transforms(self):
         all_tags = self.project()
         self.assertEqual(self.layout.estimate(all_tags)['status'], 'tracked')
@@ -230,7 +243,7 @@ class ReferenceTests(unittest.TestCase):
                 self.R = cv2.Rodrigues(np.array([.01, -.02, .04]))[0] @ self.R
                 tags = self.project(yaw=yaw)
                 del tags[2]
-                # Rotate the paper and give it a deliberately wrong pivot radius.
+                # rotate the paper and give it a deliberately wrong pivot radius.
                 turn = cv2.Rodrigues(np.array([0., 0., np.radians(yaw)]))[0]
                 points = self.layout.corners[1] @ turn.T + [.02, .012*i, -.012]
                 tags[7] = cv2.projectPoints(points, self.R, self.t, np.array(cfg['matrix']),

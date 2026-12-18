@@ -7,7 +7,7 @@ MAX_STEPS = 20  # 0.5 degrees per step on the 180 degree DS3218
 MIN_STEP_MS = 250
 WATCHDOG_MS = 350
 
-# Keep the original single-byte commands. Larger increments use a direction
+# keep the original single-byte commands. Larger increments use a direction
 # prefix and two digits, with one acknowledgement for the entire command.
 # 200 deg/s * 30 ms / 0.09 deg per us, rounded up.
 MAX_INCREMENT = 67
@@ -50,7 +50,7 @@ def movement(key, smooth, axis, full_range):
 
 
 def _half_steps_us(steps):
-    # Always round toward the center, including on negative steps.
+    # always round toward the center, including on negative steps.
     return abs(steps) * 2000 // 360
 
 
@@ -63,7 +63,7 @@ def step_limit(max_steps, smooth, axis="yaw", full_range=False):
     if not smooth:
         return max_steps
     if axis == "press" and not full_range:
-        # Match the last allowed pulse in step mode, including rounding.
+        # match the last allowed pulse in step mode, including rounding.
         return _half_steps_us(max_steps)
     return min(CENTER_US - MIN_US, MAX_US - CENTER_US)
 
@@ -131,9 +131,9 @@ class Servo:
             self.last_step = now
         elif delta and self.pwm is not None and not self.detached:
             target = self.steps + delta
-            # Standard GP1 jog stays on the configured side of neutral.
+            # standard GP1 jog stays on the configured side of neutral.
             allowed = abs(target) <= self.max_steps and (self.pin == 0 or self.full_range or self.sign * target >= 0)
-            # One bounded increment per received request. Heartbeats and silence
+            # one bounded increment per received request. Heartbeats and silence
             # can never advance the motor, even if the host stalls mid-move.
             if allowed and now - self.last_step >= (12 if self.smooth else MIN_STEP_MS):
                 self.pwm.duty_ns(pulse_us(target, self.smooth) * 1000)
