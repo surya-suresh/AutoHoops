@@ -1,4 +1,4 @@
-"""Offline rail forecast audit. Run from the checkout with python -m poster.evaluate."""
+"""Offline rail forecast audit. Run from the checkout with python -m backend.collection.evaluate."""
 import argparse
 import csv
 import hashlib
@@ -110,7 +110,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cal", nargs="+",type=Path,default=CAL)
     p.add_argument("--test",nargs="+",type=Path,default=TEST)
-    p.add_argument("--out",type=Path,default=Path("output/poster"))
+    p.add_argument("--out",type=Path,default=Path("output/forecast"))
     p.add_argument("--forward-m",type=float,default=.23)
     cfg=load_config("physical")["prediction"]
     p.add_argument("--horizon-s",type=float,default=cfg["horizon_s"])
@@ -118,7 +118,7 @@ def main():
     cfg["horizon_s"]=args.horizon_s
     a, report=audit(args.cal,args.test,cfg,args.forward_m,args.out)
     print(json.dumps(report,indent=2))
-    from poster.plot import plot
+    from .plot import plot
     t, y, _ = read_tags(args.test[0], args.forward_m)
     plot(a,report,args.out,t,y*1000)
 

@@ -12,8 +12,7 @@ export MPLBACKEND=Agg
 if [[ ${1:-} == --full ]]; then export AUTOHOOPS_SWEEP=1; fi
 "$PY" -m unittest discover -s backend/tests -q
 (cd vision_detection && "$PY" -m unittest discover -s tests -q)
-"$PY" -m unittest discover -s poster -q
-for tool in station yaw_pid calibrate_yaw calibrate_press press_marks run benchmark check_replay check_sim; do
+for tool in station yaw_pid calibrate_yaw calibrate_press press_marks run benchmark check_replay check_sim collection.evaluate collection.flights; do
   "$PY" -m "backend.$tool" --help >/dev/null
 done
 if [[ ${1:-} == --full ]]; then

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 import numpy as np
 from backend.config import load_config
-from poster.evaluate import audit, predict, radius, score
+from backend.collection.evaluate import audit, predict, radius, score
 
 
 class ForecastTests(unittest.TestCase):
@@ -38,7 +38,7 @@ class ForecastTests(unittest.TestCase):
                 audit([p], [p], load_config("physical")["prediction"], .23, p.parent)
 
     def test_display_bridge_follows_cycle_and_joins_both_ends(self):
-        from poster.plot import bridges
+        from backend.collection.plot import bridges
         cfg = load_config("physical")["prediction"]
         cycle = HoopFollow(cfg).cycle
         t = np.r_[np.arange(16)*.032, .72+np.arange(16)*.032]
@@ -48,7 +48,7 @@ class ForecastTests(unittest.TestCase):
         np.testing.assert_allclose(curve,cycle.offset(grid+.6)*1000,atol=.01)
 
     def test_no_display_bridge_for_long_gap_or_poor_fit(self):
-        from poster.plot import bridges
+        from backend.collection.plot import bridges
         cfg = load_config("physical")["prediction"]
         cycle = HoopFollow(cfg).cycle
         settings = dict(prediction=cfg,max_gap_s=.075)

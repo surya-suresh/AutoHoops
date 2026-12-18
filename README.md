@@ -56,7 +56,7 @@ GP1 example assumes 572 µs is a verified rest on this linkage.
 ```
 
 [Station settings](backend/config.json) · [Yaw map](backend/yaw_map.json) ·
-[Press map](backend/press_map.json) · [Forecast evaluation](poster/README.md) ·
+[Press map](backend/press_map.json) · [Forecast evaluation](backend/collection/README.md) ·
 [Simulator guide](autohoops-sim/README.md)
 
 ## Team
@@ -76,7 +76,7 @@ UC Berkeley — EECS 149/249A, Fall 2026
 | [backend/replay.py](backend/replay.py) | Virtual Pico, replay clock and CAD mechanism adapter |
 | [vision_detection/](vision_detection/) | Camera calibration, tag and ball tracking, printable targets |
 | [autohoops-sim/](autohoops-sim/) | Rendered mechanism and physics model |
-| [poster/](poster/) | Flight scoring, conformal evaluation and Matplotlib figures |
+| [backend/collection/](backend/collection/) | Session logging, flight scoring, conformal evaluation and Matplotlib figures |
 
 Keep recordings and machine-specific calibration in the ignored local `output/` directory.
 Run `./verify.sh` for tests and command checks. Add `--full` for the simulator and rendered feedback checks.

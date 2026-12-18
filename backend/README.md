@@ -519,6 +519,8 @@ The forecast label uses image read time plus the selected horizon. send_s is
 the host dispatch time in live mode. Direct tag observations bracketing the
 target must be at most 75 ms apart. Missing measurements stay blank.
 
+See [collection and analysis](collection/README.md) for yaw log evaluation, shot scoring and figures.
+
 ## Simulation and replay
 
 The live station, mechanism viewer in Auto shoot mode, rendered checks and

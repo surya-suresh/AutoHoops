@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse
 import csv
 import json
-from poster.evaluate import radius
+from .evaluate import radius
 import numpy as np
 
 DEFAULT = Path('output/vision/station/collections/live-20261217-021807-880380')

@@ -1,4 +1,4 @@
-"""Run python mpl_figures.py from the exported bundle, or python -m poster.mpl_figures."""
+"""Run python mpl_figures.py from the exported bundle, or python -m backend.collection.mpl_figures."""
 from pathlib import Path
 import csv
 import json
@@ -12,7 +12,7 @@ from matplotlib.path import Path as MPath
 from matplotlib import patheffects as pe
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE if (HERE/'data').exists() else HERE.parent/'output/matplotlib'
+ROOT = HERE if (HERE/'data').exists() else HERE.parents[1]/'output/matplotlib'
 DATA = ROOT/'data'
 OUT = ROOT/'figures'
 OUT.mkdir(parents=True, exist_ok=True)
@@ -101,7 +101,7 @@ def photos():
 
 
 def flow():
-    st = load('press_map') if ROOT == HERE else json.loads((HERE.parent/'backend/press_map.json').read_text())
+    st = load('press_map') if ROOT == HERE else json.loads((HERE.parent/'press_map.json').read_text())
     fig,ax=plt.subplots(figsize=(11,5.5))
     fig.subplots_adjust(left=.01,right=.99,top=.86,bottom=.02)
     ax.set(xlim=(0,12),ylim=(0,6))
@@ -291,7 +291,7 @@ def pilot_region():
 
 if __name__=='__main__':
     if not DATA.is_dir():
-        raise SystemExit('Missing poster inputs. See poster/README.md for the data directory.')
+        raise SystemExit('Missing figure inputs. See backend/collection/README.md for the data directory.')
     metrics=load('metrics')
     audit=rows('shot-audit')
     with PdfPages(ROOT/'all-figures.pdf') as book, PdfPages(ROOT/'flight-results.pdf') as results:
