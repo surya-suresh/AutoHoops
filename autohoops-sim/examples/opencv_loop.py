@@ -33,7 +33,7 @@ def main():
         (ROOT / out).mkdir(parents=True, exist_ok=True)
     while cap.isOpened():
         if not paused:
-            ok, frame = cap.read()                 # BGR uint8, like cv2.VideoCapture
+            ok, frame = cap.read()                 # returns BGR uint8, like cv2.VideoCapture
             if not ok:
                 break
             gt = cap.ground_truth                  # labels for this frame (separate from the image)

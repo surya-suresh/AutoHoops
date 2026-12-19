@@ -65,11 +65,10 @@ class GroundTruth:
         o.update(options or {})
         self.opt = o
 
-    # ------------------------------------------------------------ geometry
     def keypoints_carriage(self, side):
         h = self.sim.product.hoops[side]
         c = h.rim_center_c
-        Ro, Ri, bh = h.rim_outer_radius, h.rim_inner_radius, h.rim_band_height
+        Ro, bh = h.rim_outer_radius, h.rim_band_height
         bmin, bmax = h.board_box_c
         xf = bmax[0]  # board front face
         P = self.sim.product_cfg["hoop"]
@@ -124,12 +123,10 @@ class GroundTruth:
         sm = self._rim_samples_carriage(side)
         return _to_world(M, np.vstack([sm["outer_top"], sm["outer_bottom"], sm["inner_top"]]))
 
-    # -------------------------------------------------------------- compute
     def compute(self, cam, frame_index: int, timestamp_s: float, sem: np.ndarray | None = None,
                 depth: np.ndarray | None = None, rim_stats: dict | None = None) -> dict:
         sim = self.sim
         W, H = cam.width, cam.height
-        R_cw = cam.R_wc.T
         gt = {
             "frame_index": int(frame_index),
             "timestamp_s": float(timestamp_s),
@@ -146,6 +143,17 @@ class GroundTruth:
         for side in self.opt["sides"]:
             gt["hoops"][side] = self._hoop(cam, side, sem, depth, (rim_stats or {}).get(side))
         gt["hoop"] = gt["hoops"].get(self.opt["target_side"])
+        if sim.product.markers and sim.renderer is not None:
+            gt["markers"] = {}
+            for node, marker in sim.product.markers.items():
+                # project the outer black corners in decoded ArUco order.
+                h = marker["size_m"] / 2
+                corners = np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]])
+                world = np.array(sim.renderer.nodes[node].world.matrix)
+                uv, _ = cam.project(_to_world(world, corners))
+                gt["markers"][node] = dict(marker, T_world_marker=world.tolist(),
+                                           T_camera_marker=(cam.T_cam_world @ world).tolist(),
+                                           corners_px_amodal=uv.tolist())
         return gt
 
     def _hoop(self, cam, side, sem, depth, rim_stats):
@@ -276,7 +284,6 @@ class GroundTruth:
         return "visible"
 
 
-# ------------------------------------------------------------------ helpers
 def to_jsonable(gt: dict) -> dict:
     """Strip numpy arrays (masks/depth) for JSON export."""
     def conv(x):

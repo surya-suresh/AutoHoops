@@ -1,19 +1,18 @@
-# Hoop motion. Positions are sideways offsets (m) along each lane's +y axis
+# hoop motion. Positions are sideways offsets (m) along each lane's +y axis
 # (that player's right). By default both hoops make the same motion in their
 # own lanes, like the real toy.
 mode: cam_strokes          # cam_strokes | random_strokes | sinusoidal | triangle | constant_speed_bounce | keyframes | manual
 autostart: true
-travel_m: 0.060            # travel of the long stroke
-center_m: 0.0              # centre of the travel range relative to the tower centreline
-home_side: left            # rest end, from the player's view
-initial_position_m: -0.030 # used by manual mode / before start
+# the 2.831 s cam profile in hoop/cycle.csv includes the brief right rebound.
+# an explicit list of {amplitude, out, hold, back, dwell} strokes overrides it.
+travel_m: 0.065            # full envelope, including rebound
+center_m: 0.0055           # midpoint of the -27 to +38 mm envelope
+home_side: right           # from the player's view
+initial_position_m: 0.034  # settled position before the long sweep
 speed_scale: 1.0           # 1.0 = measured speed; 2.0 = twice as fast
 time_offset_s: 0.0         # phase of the cycle at t = 0
-edge_smoothing: 0.12       # fraction of each move used to accelerate/decelerate
+edge_smoothing: 0.12       # ramp smoothing for generated or custom strokes
 seed: 0                    # random_strokes RNG seed
-strokes:                   # timed from video of the real toy
-  - {amplitude: 1.00, out: 0.80, hold: 0.06, back: 0.16, dwell: 0.18}
-  - {amplitude: 0.52, out: 0.66, hold: 0.14, back: 0.20, dwell: 0.20}
 coupling:
   blue: mirror             # mirror (same lane-frame motion) | independent | static
   blue_time_offset_s: 0.0

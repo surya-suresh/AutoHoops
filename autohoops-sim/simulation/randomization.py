@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 import numpy as np
 
-from .config import load_yaml, deep_update, CONFIG_DIR
+from .config import load_yaml, CONFIG_DIR
 
 
 def _u(rng, r):
@@ -38,7 +38,7 @@ class Randomizer:
         env["seed"] = int(seed)
         env["randomize_textures"] = True
 
-        # ----------------------------------------------------------- lighting
+        # lighting
         L = P.get("lighting", {})
         lt = env["lighting"]
         lt["ambient"]["intensity"] = lt["ambient"].get("intensity", 0.8) * _u(rng, L.get("ambient_scale", 1.0))
@@ -58,14 +58,14 @@ class Randomizer:
         wl["color_temperature_k"] = _u(rng, L.get("window_temperature_k", wl.get("color_temperature_k", 6000)))
         env["room"].setdefault("window", {})["enabled"] = wl["enabled"]
 
-        # --------------------------------------------------------- background
+        # background
         B = P.get("background", {})
         walls = B.get("wall_colors", [env["room"].get("wall_color", "#E9E7E1")])
         env["room"]["wall_color"] = walls[int(rng.integers(len(walls)))]
         floors = B.get("floors", [env["room"].get("floor", "wood_floor")])
         env["room"]["floor"] = floors[int(rng.integers(len(floors)))]
 
-        # -------------------------------------------------------------- table
+        # table
         T = P.get("table", {})
         mats = T.get("materials", [env["table"].get("material", "dark_wood")])
         env["table"]["material"] = mats[int(rng.integers(len(mats)))]
@@ -74,14 +74,14 @@ class Randomizer:
         oj = T.get("offset_jitter_m", [0.0, 0.0])
         env["table"]["offset"] = [float(rng.uniform(-oj[0], oj[0])), float(rng.uniform(-oj[1], oj[1]))]
 
-        # ------------------------------------------------------------ clutter
+        # clutter
         C = P.get("clutter", {})
         env.setdefault("clutter", {})
         env["clutter"]["enabled"] = bool(rng.random() < float(C.get("prob", 0.0)))
         env["clutter"]["count"] = _iu(rng, C.get("count", [0, 0]))
         env["clutter"]["behind_only"] = bool(rng.random() < 0.6)
 
-        # ------------------------------------------------------------- camera
+        # camera
         K = P.get("camera", {})
         pose = cam.setdefault("pose", {})
         if pose.get("mode", "look_at") != "look_at":
@@ -115,7 +115,7 @@ class Randomizer:
             if k in K:
                 s[k] = _u(rng, K[k])
 
-        # ---------------------------------------------------------- occluders
+        # occluders
         O = P.get("occluders", {})
         env["occluders"] = []
         if rng.random() < float(O.get("prob", 0.0)):
@@ -135,7 +135,7 @@ class Randomizer:
                     "color": "#%02X%02X%02X" % tuple(int(c) for c in rng.integers(30, 230, 3)),
                     "roughness": float(rng.uniform(0.3, 0.9))})
 
-        # ------------------------------------------------------------- motion
+        # motion
         M = P.get("motion", {})
         mot["speed_scale"] = _u(rng, M.get("speed_scale", 1.0))
         mot["time_offset_s"] = _u(rng, M.get("time_offset_s", 0.0))

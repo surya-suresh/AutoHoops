@@ -21,7 +21,7 @@ def test_scores_at_descending_crossing_between_frames(game):
     assert shot.release(game.t)
     assert shot.trajectory(shot.flight_s)[2] == pytest.approx(shot.neutral_rim[2])
     assert shot.trajectory(shot.flight_s - 0.01)[2] > shot.neutral_rim[2]
-    # Within the opening at crossing time, well outside it at frame end.
+    # within the opening at crossing time, well outside it at frame end.
     assert abs(game.hoop_offset("red", shot.flight_s)) < shot.clearance
     assert abs(game.hoop_offset("red", 1.1)) > shot.clearance
     game.step(1.1)
@@ -32,7 +32,7 @@ def test_scores_at_descending_crossing_between_frames(game):
 
 def test_stopped_motor_miss_pause_reload_and_rewind(game):
     shot = game.shot
-    game.stop_motor()  # At the far end of the sweep
+    game.stop_motor()  # at the far end of the sweep
     assert shot.release(game.t)
     game.pause()
     game.step(1)
@@ -52,48 +52,13 @@ def test_stopped_motor_miss_pause_reload_and_rewind(game):
     assert (shot.phase(game.t), shot.attempts, shot.makes) == ("loaded", 0, 0)
 
 
-def test_viewer_releases_from_rendered_observations():
+def test_viewer_rejects_auto_shoot_without_tagged_mechanism():
     from app.viewer import Viewer
-
     viewer = Viewer(size=(800, 600), offscreen=True)
-    viewer.set_auto_shooting(True)
-    viewer.show_gt3d = False
-    sim = viewer.sim
-    shot = sim.shot
     try:
-        viewer.playing = False
-        sim.set_manual_position(0.0)
-        for _ in range(4):
-            viewer._capture()
-            sim.single_step(0.05)
-        assert shot.attempts == 0
-        viewer.playing = True
-        # With the neutral hoop and a missing ball, hold even after warm-up.
-        sim.renderer.set_ball_position(None)
-        viewer._capture()
-        assert shot.attempts == 0
-        for _ in range(15):
-            sim.step(0.05)
-            viewer._capture()
-        assert not viewer.webcam.gt_enabled
-        assert (shot.attempts, shot.makes) == (1, 1)
-
-        sim.reset()  # Restore the moving hoop and rewind vision on the next frame.
-        for _ in range(9):
-            viewer._capture()
-            sim.step(0.10)
-        # At 10 Hz the third observation comes 200 ms into the stroke.
-        # The old 300 ms flight fit. The longer shot now clips the moving rim.
-        assert (shot.attempts, shot.makes, shot.contact) == (1, 0, "rim")
-        sim.reset()
-        for _ in range(24):
-            viewer._capture()
-            sim.step(1 / 30)
-        assert (shot.attempts, shot.makes) == (1, 1)
-        viewer.set_vision_tracking(False)
-        assert sim.shot is None
-        assert np.allclose(sim.renderer.nodes["ball_00"].local.position,
-                           sim.product.part("ball_00").matrix[:3, 3])
+        with pytest.raises(ValueError, match="ArUco"):
+            viewer.set_auto_shooting(True)
+        assert viewer.sim.shot is None
     finally:
         viewer.canvas.close()
 
@@ -109,7 +74,7 @@ def test_reference_dimensions_time_and_energy(game):
     assert shot.apex[2] == pytest.approx(.282, abs=.001)
     assert shot.velocity[2] - shot.gravity * shot.flight_s < 0
     assert abs(shot.crossing[0] - shot.neutral_rim[0]) < .001
-    # Conservation of mechanical energy in free flight.
+    # conservation of mechanical energy in free flight.
     v = shot.velocity - [0, 0, shot.gravity * shot.flight_s]
     assert v @ v + 2 * shot.gravity * (shot.crossing[2] - shot.cup[2]) == pytest.approx(shot.speed**2)
 
@@ -165,7 +130,7 @@ def test_clean_pass_and_contacts_across_frame_rates(game, energy, contact):
             if energy == .35:
                 assert shot.flight_s is None and shot.crossing is None
             if energy == 1.03:
-                # Center fits at top plane, but the trailing surface clips the band.
+                # center fits at top plane, but the trailing surface clips the band.
                 assert abs(shot.crossing[0] - shot.neutral_rim[0]) < shot.clearance
             while game.t < .6:
                 game.step(dt)

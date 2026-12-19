@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
@@ -50,12 +51,10 @@ def _text_centered(img: Image.Image, text, center, width_px, color, font_cands, 
     img.alpha_composite(layer, (int(center[0] - layer.width / 2), int(center[1] - layer.height / 2)))
 
 
-# ----------------------------------------------------------------------------
-# Court graphic (one lane). Image x = lateral (left->right as seen by the
+# court graphic (one lane). Image x = lateral (left->right as seen by the
 # player at the launcher), image y = from tower (top) to launcher (bottom).
-# ----------------------------------------------------------------------------
 
-def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint", style="photo") -> Image.Image:
+def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint") -> Image.Image:
     rng = np.random.default_rng(seed)
     W, H = px_w, px_h
     base = np.zeros((H, W, 3), np.float32)
@@ -90,7 +89,7 @@ def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint", style="photo")
     black = (25, 25, 25, 255)
     cx = W / 2
     lw = int(W * 0.012)
-    # --- key / paint: two thick grey bands from the tower to the free-throw line
+    # key / paint: two thick grey bands from the tower to the free-throw line
     key_w = W * 0.48
     band = W * 0.075
     ft_y = H * 0.55
@@ -122,9 +121,7 @@ def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint", style="photo")
     return img.filter(ImageFilter.GaussianBlur(0.8)).convert("RGB")
 
 
-# ----------------------------------------------------------------------------
-# Backboard face
-# ----------------------------------------------------------------------------
+# backboard face
 
 def backboard_texture(outline_uv, px_w=880, px_h=980, logo="EastPoint", display_rect_uv=(0.23, 0.50, 0.77, 0.80)):
     """White ABS board with red pinstripe, red display frame and script logo.
@@ -198,9 +195,7 @@ def _seven_seg(d, x, y, w, h, lit, on, off):
         d.polygon(poly, fill=on if k in lit else off)
 
 
-# ----------------------------------------------------------------------------
-# Tower apron (sloped panel under the hoop) and misc
-# ----------------------------------------------------------------------------
+# tower apron (sloped panel under the hoop) and misc
 
 def apron_texture(px_w=1024, px_h=640, logo="EastPoint", grille=True):
     img = Image.new("RGBA", (px_w, px_h), (22, 22, 23, 255))
@@ -241,14 +236,6 @@ def ball_texture(px=512, base="#EE7D1F", line="#141414", line_w=0.028):
     return Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
 
 
-def plastic_bump_texture(px=512, seed=0, scale=1.0):
-    """Fine matte micro-texture used as a roughness/normal modulation for PP."""
-    rng = np.random.default_rng(seed)
-    n = rng.normal(0, 1, (px, px)).astype(np.float32)
-    img = Image.fromarray(((n * 18 + 128).clip(0, 255)).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.0 * scale))
-    return img
-
-
 def save_all(out_dir: Path, product_cfg: dict, board_outline_uv, display_rect_uv):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -263,8 +250,12 @@ def save_all(out_dir: Path, product_cfg: dict, board_outline_uv, display_rect_uv
         "led_red_side.png": lambda: led_display_texture(g.get("display_text_red", "00")),
         "led_blue_side.png": lambda: led_display_texture(g.get("display_text_blue", "00")),
     }
-    for name, fn in jobs.items():
-        p = out_dir / name
-        fn().save(p)
-        paths[name.split(".")[0]] = p
+    # a viewer and a test process may render from the same checkout.
+    # publish only complete PNGs so readers never see a partially written file.
+    with TemporaryDirectory(dir=out_dir) as staging:
+        for name, fn in jobs.items():
+            tmp = Path(staging) / name
+            fn().save(tmp)
+            tmp.replace(out_dir / name)
+            paths[Path(name).stem] = out_dir / name
     return paths

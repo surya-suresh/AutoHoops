@@ -25,7 +25,7 @@ def observations(path=DATA):
             a, b, c = np.polyfit(t[ok], y[ok], 2)
             t0 = min(np.roots([a, b, c - 92]))  # estimated resting ball row
             t1 = max(np.roots([a, b, c - 52]))  # approximate rim row
-            # Independent scale check under the weak-perspective approximation.
+            # independent scale check under the weak-perspective approximation.
             scale = 2 * a / 9.81
             yield int(row["shot"]), t1 - t0, dx / scale, -(2 * a * t0 + b) / scale
 

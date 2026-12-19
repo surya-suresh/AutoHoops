@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 import cv2
 
-from .environment import kelvin_to_rgb, srgb_to_linear
+from .environment import kelvin_to_rgb
 
 N_STRIPES = 8      # fixed band layout for parallel processing (keeps noise deterministic)
 _POOL = None
@@ -32,7 +32,7 @@ _LUT_N = 16384
 def _tone_lut(mode: str) -> np.ndarray:
     x = np.linspace(0, _LUT_MAX, _LUT_N, dtype=np.float64)
     if mode == "filmic":
-        # Hable/Uncharted2-style shoulder normalised so that white point W maps to 1
+        # apply a Hable/Uncharted2-style shoulder normalised so that white point W maps to 1
         A, B, C, D, E, F, W = 0.22, 0.30, 0.10, 0.20, 0.01, 0.30, 3.0
 
         def h(v):
@@ -89,7 +89,6 @@ class WebcamSensor:
         self._vig = None
         self.reset()
 
-    # ----------------------------------------------------------------- state
     def reset(self):
         self.ae_gain = 1.0
         self.awb_gains = np.ones(3, np.float32)
@@ -104,7 +103,6 @@ class WebcamSensor:
             self.pp = principal_point
         self._vig = None
 
-    # --------------------------------------------------------------- helpers
     def _vignette(self):
         v = float(self.cfg.get("vignetting", 0.0))
         key = (self.width, self.height, v, tuple(np.round(self.pp, 3)))
@@ -157,7 +155,6 @@ class WebcamSensor:
             g *= self.ae_gain
         return g
 
-    # --------------------------------------------------------------- process
     def process(self, lin: np.ndarray, frame_index: int, output="bgr"):
         """lin: (H, W, 3) float32 linear RGB  ->  (uint8 image, metadata dict)."""
         cfg = self.cfg
@@ -191,7 +188,7 @@ class WebcamSensor:
         out = np.empty((H, W, 3), np.uint8)
 
         def stripe(i):
-            # Pixel-wise stages on a horizontal band. OpenCV releases the GIL, so bands run in
+            # pixel-wise stages on a horizontal band. OpenCV releases the GIL, so bands run in
             # parallel. The noise seed depends on (seed, frame, band) and the band layout is fixed
             # (N_STRIPES), so results do not depend on thread scheduling or core count.
             y0, y1 = H * i // N_STRIPES, H * (i + 1) // N_STRIPES
@@ -220,7 +217,7 @@ class WebcamSensor:
         list(_pool().map(stripe, range(N_STRIPES)))
 
         sh = float(cfg.get("sharpening", 0.0))
-        if sh > 0:  # ISP-style unsharp mask on the 8-bit image
+        if sh > 0:  # apply an ISP-style unsharp mask on the 8-bit image
             blur = cv2.GaussianBlur(out, (0, 0), 1.0)
             out = cv2.addWeighted(out, 1 + sh, blur, -sh, 0)
 

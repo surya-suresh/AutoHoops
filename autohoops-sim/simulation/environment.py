@@ -31,14 +31,7 @@ def srgb_to_linear(c):
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-def linear_to_srgb(c):
-    c = np.clip(np.asarray(c, float), 0, None)
-    return np.where(c <= 0.0031308, 12.92 * c, 1.055 * c ** (1 / 2.4) - 0.055)
-
-
-# ----------------------------------------------------------------------------
-# Procedural surface textures
-# ----------------------------------------------------------------------------
+# procedural surface textures
 
 WOOD_PRESETS = {
     "dark_wood": {"base": (52, 38, 32), "grain": (34, 24, 20), "contrast": 0.35, "roughness": 0.45},   # espresso desk (photos)
@@ -103,7 +96,6 @@ def floor_texture(kind="wood_floor", px=1024, seed=3):
     return Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
 
 
-# ----------------------------------------------------------------------------
 @dataclass
 class LightSpec:
     kind: str  # ambient | directional | spot | point
@@ -141,7 +133,7 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
     parts.append(Part("environment", None, np.eye(4), semantic="environment"))
     parts.append(Part("table", "environment", G.T(off[0], off[1], 0), semantic="table"))
     top = G.rounded_box(tl, td, tt, tb.get("corner_radius", 0.01), center=(0, 0, -tt / 2))
-    # UVs for the top: planar from xy
+    # map UVs for the top: planar from xy
     top.uvs = np.stack([(top.positions[:, 0] + tl / 2) / tl, (top.positions[:, 1] + td / 2) / td], 1).astype(np.float32)
     parts.append(Part("table_top", "table", np.eye(4), top, "table_top", semantic="table"))
     leg_w = tb.get("leg_width", 0.05)
@@ -162,7 +154,7 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
                          "metalness": 0.0, "map": "table_top", "env_map_intensity": tb.get("reflectivity", 1.0)}
     mats["table_frame"] = {"color": tb.get("frame_color", "#2A2522"), "roughness": 0.5, "metalness": 0.0}
 
-    # ---------------------------------------------------------------- room
+    # room
     rm = cfg["room"]
     rx, ry = rm["size"]
     rh = rm["height"]
@@ -210,12 +202,12 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
         parts.append(Part("ceiling_fixture", "environment", np.eye(4), fx, "fixture", cast_shadow=False, semantic="environment"))
         mats["fixture"] = {"color": "#000000", "roughness": 1.0, "metalness": 0.0, "emissive": "#FFFFFF", "emissive_intensity": 3.0}
 
-    # ------------------------------------------------------------- clutter
+    # clutter
     cl_cfg = cfg.get("clutter", {})
     if cl_cfg.get("enabled", False):
-        _add_clutter(parts, mats, tex, cl_cfg, tb, rng)
+        _add_clutter(parts, mats, cl_cfg, tb, rng)
 
-    # ------------------------------------------------------------ occluders
+    # occluders
     for i, oc in enumerate(cfg.get("occluders", []) or []):
         if not oc.get("enabled", True):
             continue
@@ -229,7 +221,7 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
                           f"occluder_{i}", semantic="occluder"))
         mats[f"occluder_{i}"] = {"color": oc.get("color", "#C9A27E"), "roughness": oc.get("roughness", 0.7), "metalness": 0.0}
 
-    # --------------------------------------------------------------- lights
+    # lights
     lights: list[LightSpec] = []
     def col(spec):
         return kelvin_to_rgb(spec.get("color_temperature_k", 4000)) * np.array(spec.get("tint", [1, 1, 1]), float)
@@ -257,7 +249,7 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
     return EnvironmentModel(parts, lights, tex, mats, env_params, cfg)
 
 
-def _add_clutter(parts, mats, tex, cc, tb, rng):
+def _add_clutter(parts, mats, cc, tb, rng):
     """A few ordinary desk objects placed away from the product's lanes."""
     tl, td = tb["length"], tb["depth"]
     items = cc.get("items", ["book", "mug", "box", "laptop", "pencil_cup"])

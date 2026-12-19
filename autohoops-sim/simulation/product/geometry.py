@@ -3,7 +3,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import numpy as np
 import trimesh
 
@@ -25,7 +25,6 @@ class MeshData:
             self.uvs = np.zeros((len(self.positions), 2), np.float32)
         self.uvs = np.asarray(self.uvs, np.float32).reshape(-1, 2)
 
-    # ------------------------------------------------------------------
     def transformed(self, M: np.ndarray) -> "MeshData":
         M = np.asarray(M, float)
         p = self.positions @ M[:3, :3].T + M[:3, 3]
@@ -88,9 +87,7 @@ def flat(m: MeshData) -> MeshData:
     return MeshData(p, f, np.repeat(fn, 3, axis=0), uv)
 
 
-# ----------------------------------------------------------------------------
-# Transforms
-# ----------------------------------------------------------------------------
+# transforms
 
 def T(x=0.0, y=0.0, z=0.0):
     M = np.eye(4)
@@ -125,9 +122,7 @@ def S(x, y=None, z=None):
     return np.diag([x, y, z, 1.0])
 
 
-# ----------------------------------------------------------------------------
 # 2D outlines
-# ----------------------------------------------------------------------------
 
 def rounded_rect(w, h, r, n=8, cx=0.0, cy=0.0):
     r = min(r, w / 2 - 1e-6, h / 2 - 1e-6)
@@ -189,9 +184,7 @@ def planar_polygon(outline, uv_from_bounds=None):
     return MeshData(p, f, np.tile([0, 0, 1.0], (len(p), 1)), uv)
 
 
-# ----------------------------------------------------------------------------
-# Revolved / swept shapes
-# ----------------------------------------------------------------------------
+# revolved / swept shapes
 
 def lathe(profile_rz, segments=64, a0=0.0, a1=2 * np.pi, smooth=True):
     """Revolve a (r, z) profile polyline about the Z axis."""

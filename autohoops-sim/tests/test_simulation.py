@@ -66,3 +66,32 @@ def test_blue_hoop_hidden_from_red_player_view(sim):
     gt = cam.ground_truth
     assert gt["hoops"]["red"]["rim_visible_fraction"] > 0.8
     assert gt["hoops"]["blue"]["visibility"] == "occluded"
+
+
+def test_camera_pose_recording_and_export(sim, tmp_path):
+    camera = SimulatedCamera(sim=sim, seed=11)
+    camera.set_pose([.53, -.22, .54], target=[.225, .01, .165])
+    video = tmp_path / "rig.mp4"
+    camera.start_recording(video)
+    try:
+        assert camera.read()[0]
+    finally:
+        camera.stop_recording()
+    assert video.stat().st_size > 0
+    assert len(video.with_suffix(".jsonl").read_text().splitlines()) == 1
+    out = camera.export_sequence(tmp_path / "sequence", 1, depth=True)
+    for folder in ("images", "masks", "depth"):
+        assert len(list((out / folder).glob("*.png"))) == 1
+
+
+def test_label_pass_restores_scene_on_render_failure(sim):
+    from unittest.mock import Mock
+    import pygfx as gfx
+
+    renderer = sim.renderer
+    meshes = [(obj, obj.material, obj.visible) for obj in renderer.nodes.values() if isinstance(obj, gfx.Mesh)]
+    target = Mock()
+    target.render.side_effect = RuntimeError("render failed")
+    with pytest.raises(RuntimeError, match="render failed"):
+        renderer._render_labels(target, None, only={1, 2})
+    assert all(obj.material is material and obj.visible == visible for obj, material, visible in meshes)

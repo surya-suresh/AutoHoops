@@ -1,0 +1,15 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv
+.pytest_cache/
+.ruff_cache/
+.coverage
+/vision_sim.jsonl
+/vision_detection/config_local.json
+/vision_detection/vision_log.jsonl
+/output/
+/autohoops-sim/outputs/*
+!/autohoops-sim/outputs/launch_calibration/
+/AutoHoops-*.zip
+/AutoHoops-Matplotlib/

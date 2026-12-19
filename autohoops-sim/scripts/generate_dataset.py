@@ -91,7 +91,7 @@ def main(argv=None):
                 rec = to_jsonable(gt)
                 rec.update({"image": f"images/{name}.jpg", "mask": f"masks/{name}.png", "scene": si})
                 fl.write(json.dumps(rec) + "\n")
-                # COCO entry
+                # write a COCO entry
                 H, W = img.shape[:2]
                 coco["images"].append({"id": n_img, "file_name": f"images/{name}.jpg", "width": W, "height": H, "scene": si})
                 h = gt["hoops"][a.side]

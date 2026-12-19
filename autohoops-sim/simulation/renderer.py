@@ -5,7 +5,6 @@ webcam image, the label passes (IDs and depth) and the viewer.
 """
 from __future__ import annotations
 
-from pathlib import Path
 import numpy as np
 import pygfx as gfx
 from PIL import Image
@@ -14,7 +13,7 @@ from .product.builder import ProductModel, Part
 from .environment import EnvironmentModel, srgb_to_linear
 from .camera_model import CameraModel
 
-# ------------------------------------------------------------------ globals
+# globals
 _SHADOW_MAP_SIZE = [2048]
 try:  # float32 targets are used for exact ID / depth ground-truth passes
     import pygfx.renderers.wgpu as _gw
@@ -40,13 +39,13 @@ def set_shadow_map_size(n: int):
         cls._ah_patched = True
 
 
-# Semantic class ids used by the segmentation mask
+# semantic class ids used by the segmentation mask
 SEMANTIC_IDS = {
     "background": 0, "environment": 1, "table": 2, "product": 3, "side_net": 4,
     "launcher": 5, "ball": 6, "clutter": 7, "occluder": 8, "mechanism": 9,
     "backboard_red": 10, "rim_red": 11, "net_red": 12, "hoop_other_red": 13,
     "backboard_blue": 20, "rim_blue": 21, "net_blue": 22, "hoop_other_blue": 23,
-    "aruco_marker": 30, "aruco_quiet": 31,
+    "aruco_marker": 30, "aruco_quiet": 31, "aruco_board": 32, "aruco_court": 33,
 }
 
 
@@ -105,14 +104,13 @@ class SimRenderer:
         self._build_environment(env)
         self._id_materials = {}
 
-    # ------------------------------------------------------------ materials
     def _texture(self, key, path_or_img, srgb=True):
         if key not in self._textures:
             img = path_or_img if isinstance(path_or_img, Image.Image) else Image.open(path_or_img)
             self._textures[key] = _to_texture(img, srgb)
         return self._textures[key]
 
-    def _make_material(self, key, spec, texture_lookup):
+    def _make_material(self, spec, texture_lookup):
         kw = dict(color=spec.get("color", "#FFFFFF"), roughness=float(spec.get("roughness", 0.5)),
                   metalness=float(spec.get("metalness", 0.0)))
         if spec.get("map"):
@@ -131,10 +129,6 @@ class SimRenderer:
             m.env_map_intensity = float(spec.get("env_map_intensity", 1.0)) * self.env.env_params.get("intensity", 0.6)
         return m
 
-    def material(self, key):
-        return self._materials[key]
-
-    # ---------------------------------------------------------------- build
     def _add_parts(self, parts, root_parent, mat_lookup):
         for p in parts:
             if p.mesh is None:
@@ -164,7 +158,7 @@ class SimRenderer:
         def ml(key):
             k = "product/" + key
             if k not in self._materials:
-                self._materials[k] = self._make_material(k, mats[key], tl)
+                self._materials[k] = self._make_material(mats[key], tl)
             return self._materials[k]
 
         self.product_root = gfx.Group()
@@ -198,7 +192,7 @@ class SimRenderer:
                 if spec.get("unlit_color"):
                     self._materials[k] = gfx.MeshBasicMaterial(color=spec.get("emissive", "#FFFFFF"))
                 else:
-                    self._materials[k] = self._make_material(k, spec, tl)
+                    self._materials[k] = self._make_material(spec, tl)
             return self._materials[k]
 
         self._add_parts(env.parts, self.env_root, ml)
@@ -229,27 +223,20 @@ class SimRenderer:
         self._id_materials = {}
 
     def set_environment(self, env: EnvironmentModel):
-        old_keys = [k for k in self._materials if k.startswith("env")]
-        for k in old_keys:
-            self._materials.pop(k, None)
-        for k in [k for k in self._textures if k.startswith("env")]:
-            self._textures.pop(k, None)
+        for cache in (self._materials, self._textures):
+            for key in [k for k in cache if k.startswith("env")]:
+                del cache[key]
         self._build_environment(env)
-        if self._env_map_params_changed(env):
-            self._build_env_map()
-            for m in self._materials.values():
-                if isinstance(m, gfx.MeshStandardMaterial):
-                    m.env_map = self._env_map
+        self._build_env_map()
+        for material in self._materials.values():
+            if isinstance(material, gfx.MeshStandardMaterial):
+                material.env_map = self._env_map
 
-    def _env_map_params_changed(self, env):
-        return True
-
-    # ------------------------------------------------------------- env map
     def _build_env_map(self, size=128):
         """Analytic indoor environment cube map (walls, ceiling panel, window, floor)."""
         ep = self.env.env_params
         faces = []
-        # Cube face directions (WebGPU/D3D convention): +X, -X, +Y, -Y, +Z, -Z, in a Y-up cube space.
+        # cube face directions (WebGPU/D3D convention): +X, -X, +Y, -Y, +Z, -Z, in a Y-up cube space.
         a = (np.arange(size) + 0.5) / size * 2 - 1
         U, V = np.meshgrid(a, a)
         dirs = [
@@ -280,7 +267,6 @@ class SimRenderer:
         data = np.stack(faces, 0)
         self._env_map = gfx.Texture(data, dim=2, size=(size, size, 6), generate_mipmaps=True, colorspace="physical")
 
-    # ------------------------------------------------------------- dynamic
     def set_ball_position(self, position):
         ball = self.nodes["ball_00"]
         ball.visible = position is not None
@@ -335,7 +321,6 @@ class SimRenderer:
         if name in self.nodes:
             self.nodes[name].visible = visible
 
-    # ---------------------------------------------------------------- render
     def _target(self, W, H, ssaa, precision):
         key = (W, H, ssaa, precision)
         if key not in self._targets:
@@ -353,7 +338,7 @@ class SimRenderer:
 
     def render_linear(self, cam: CameraModel, W, H, K, ssaa=1):
         """Linear-light HDR RGB (H, W, 3) float32 rendered with intrinsics K at W x H."""
-        canvas, r, kc = self._target(W, H, ssaa, "float16")
+        _, r, kc = self._target(W, H, ssaa, "float16")
         self._configure_cam(kc, cam, W, H, K)
         r.render(self.scene, kc)
         img = r.snapshot()[..., :3].astype(np.float32)
@@ -362,14 +347,6 @@ class SimRenderer:
             img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
         return img
 
-    def render_srgb8(self, cam: CameraModel, W, H, K, ssaa=1):
-        canvas, r, kc = self._target(W, H, ssaa, "uint8")
-        self._configure_cam(kc, cam, W, H, K)
-        canvas.request_draw(lambda: r.render(self.scene, kc))
-        img = np.asarray(canvas.draw())[..., :3]
-        return img.copy()
-
-    # --------------------------------------------------------- ground truth
     def _id_color(self, obj_name):
         p = self.parts.get(obj_name)
         sem = p.semantic if p else "product"
@@ -410,10 +387,13 @@ class SimRenderer:
         val = np.where(val <= 0.0031308, 12.92 * val, 1.055 * np.power(np.clip(val, 0, None), 1 / 2.4) - 0.055)
         return np.clip(np.rint(val * 255), 0, 255).astype(np.uint8)
 
-    def _swap_id_materials(self, only):
+    def _render_labels(self, renderer, camera, only):
+        """Render semantic labels and restore the scene even on GPU failure."""
         swapped, hidden = [], []
-        for name, obj in self.nodes.items():
-            if isinstance(obj, gfx.Mesh):
+        try:
+            for name, obj in self.nodes.items():
+                if not isinstance(obj, gfx.Mesh):
+                    continue
                 sid = self._id_color(name)
                 if only is not None and sid not in only:
                     if obj.visible:
@@ -421,29 +401,23 @@ class SimRenderer:
                         obj.visible = False
                     continue
                 if sid not in self._id_materials:
-                    v = sid / 255.0
-                    self._id_materials[sid] = gfx.MeshBasicMaterial(color=(v, v, v, 1.0), side="both")
+                    value = sid / 255.0
+                    self._id_materials[sid] = gfx.MeshBasicMaterial(color=(value, value, value, 1.0), side="both")
                 swapped.append((obj, obj.material))
                 obj.material = self._id_materials[sid]
-        return swapped, hidden
-
-    @staticmethod
-    def _restore(swapped, hidden):
-        for obj, m in swapped:
-            obj.material = m
-        for obj in hidden:
-            obj.visible = True
+            renderer.render(self.scene, camera)
+            return renderer.snapshot()
+        finally:
+            for obj, material in swapped:
+                obj.material = material
+            for obj in hidden:
+                obj.visible = True
 
     def render_ids_depth(self, cam: CameraModel, W, H, K, only: set | None = None):
-        """One pass -> (semantic ids (H,W) uint8, metric depth Z_c (H,W) float32, +inf = background)."""
-        canvas, r, kc = self._id_depth_target(W, H)
+        """Return semantic IDs and optical-axis depth in metres in one pass."""
+        _, r, kc = self._id_depth_target(W, H)
         self._configure_cam(kc, cam, W, H, K)
-        swapped, hidden = self._swap_id_materials(only)
-        try:
-            r.render(self.scene, kc)
-            snap = r.snapshot()
-        finally:
-            self._restore(swapped, hidden)
+        snap = self._render_labels(r, kc, only)
         ids = self._decode_ids(snap[..., 0])
         d = snap[..., 1].astype(np.float64)
         n, f = cam.near, cam.far
@@ -463,55 +437,7 @@ class SimRenderer:
 
     def render_ids(self, cam: CameraModel, W, H, K, only: set | None = None):
         """Semantic-ID mask (H, W) uint8 (see SEMANTIC_IDS). Hard edges, no AA."""
-        canvas, r, kc = self._target(W, H, 1, "float32")
+        _, r, kc = self._target(W, H, 1, "float32")
         r.ppaa = "none"
         self._configure_cam(kc, cam, W, H, K)
-        swapped = []
-        bg_visible = []
-        for name, obj in self.nodes.items():
-            if isinstance(obj, gfx.Mesh):
-                sid = self._id_color(name)
-                if only is not None and sid not in only:
-                    bg_visible.append((obj, obj.visible))
-                    obj.visible = False
-                    continue
-                key = sid
-                if key not in self._id_materials:
-                    v = sid / 255.0
-                    self._id_materials[key] = gfx.MeshBasicMaterial(color=(v, v, v, 1.0), side="both")
-                    self._id_materials[key].color_is_transparent = False
-                swapped.append((obj, obj.material))
-                obj.material = self._id_materials[key]
-        lights_vis = [(ln, ln.visible) for ln in self.light_nodes]
-        try:
-            r.render(self.scene, kc)
-            snap = r.snapshot()
-        finally:
-            for obj, m in swapped:
-                obj.material = m
-            for obj, v in bg_visible:
-                obj.visible = v
-        # colours are linear in float32 targets; our ids were specified as sRGB -> invert
-        val = snap[..., 0].astype(np.float64)
-        val = np.where(val <= 0.0031308, 12.92 * val, 1.055 * np.power(np.clip(val, 0, None), 1 / 2.4) - 0.055)
-        return np.clip(np.rint(val * 255), 0, 255).astype(np.uint8)
-
-    def render_depth(self, cam: CameraModel, W, H, K):
-        """Metric depth along the optical axis (Z_c, metres); +inf for background."""
-        key = ("depth", W, H)
-        if key not in self._targets:
-            from rendercanvas.offscreen import RenderCanvas
-            from pygfx.renderers.wgpu.engine.effectpasses import DepthPass
-
-            canvas = RenderCanvas(size=(W, H), pixel_ratio=1)
-            r = gfx.renderers.WgpuRenderer(canvas, pixel_ratio=1, color_precision="float32", ppaa="none")
-            r.effect_passes = [DepthPass()]
-            self._targets[key] = (canvas, r, KCamera())
-        canvas, r, kc = self._targets[key]
-        self._configure_cam(kc, cam, W, H, K)
-        r.render(self.scene, kc)
-        d = r.snapshot()[..., 0].astype(np.float64)
-        n, f = cam.near, cam.far
-        z = n * f / (f - d * (f - n))
-        z[d >= 0.999999] = np.inf
-        return z.astype(np.float32)
+        return self._decode_ids(self._render_labels(r, kc, only)[..., 0])

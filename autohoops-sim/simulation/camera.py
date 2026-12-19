@@ -12,15 +12,13 @@ Modes:
 """
 from __future__ import annotations
 
-import copy
 import json
 import time
-from pathlib import Path
 
 import numpy as np
 import cv2
 
-from .config import load_yaml, deep_update, resolve, save_yaml
+from .config import load_yaml, deep_update, resolve
 from .camera_model import CameraModel
 from .sensor import WebcamSensor
 from .ground_truth import GroundTruth, to_jsonable, draw_overlay
@@ -35,9 +33,6 @@ class SimulatedCamera:
         if sim is None:
             from .sim import Simulation
             sim = Simulation(quality=quality, seed=seed, **(simulation_kwargs or {}))
-            self._owns_sim = True
-        else:
-            self._owns_sim = False
         self.sim = sim
         self.cfg = load_yaml(config)
         rig_pose = self.cfg.pop("mechanism_pose", None)
@@ -72,7 +67,6 @@ class SimulatedCamera:
         self._recorder = None
         self.timings = {}
 
-    # ------------------------------------------------------------- properties
     @property
     def fps(self):
         return float(self.cfg.get("fps", 30.0))
@@ -108,7 +102,6 @@ class SimulatedCamera:
         self.stop_recording()
         self._opened = False
 
-    # ----------------------------------------------------------- configuration
     def configure(self, changes: dict):
         """Deep-merge config changes (same schema as camera.yaml) and rebuild the model."""
         deep_update(self.cfg, changes)
@@ -126,22 +119,12 @@ class SimulatedCamera:
             self.configure({"pose": {"mode": "ypr", "position": list(map(float, position)), "yaw_deg": float(yaw_deg),
                                      "pitch_deg": float(pitch_deg), "roll_deg": float(roll_deg)}})
 
-    def set_model(self, model: CameraModel):
-        """Use an explicit CameraModel (e.g. one edited in the GUI)."""
-        self.model = model
-        self.sensor.configure(None, model.width, model.height, (model.cx, model.cy))
-        self._plan_key = None
-
-    def save_config(self, path):
-        save_yaml(self.cfg, path)
-
     def describe(self):
         d = self.model.describe()
         d["mode"] = self.mode
         d["fps"] = self.fps
         return d
 
-    # ------------------------------------------------------------------- clock
     def reset(self, seed: int | None = None, start_time: float | None = None):
         """Rewind to frame 0 (and optionally reseed noise + motion)."""
         if seed is not None:
@@ -185,7 +168,6 @@ class SimulatedCamera:
             self.frame_index = slot
         # external: someone else advances the simulation
 
-    # --------------------------------------------------------------- rendering
     def _render_plan(self):
         m = self.model
         key = (m.width, m.height, m.fx, m.fy, m.cx, m.cy, tuple(m.dist))
@@ -317,10 +299,6 @@ class SimulatedCamera:
             return False, None
         return self.retrieve()
 
-    def read_with_ground_truth(self):
-        ok, img = self.read()
-        return ok, img, self.last_ground_truth
-
     def frames(self, n: int | None = None):
         """Generator of (frame, ground_truth) for live streaming loops."""
         k = 0
@@ -331,7 +309,6 @@ class SimulatedCamera:
             yield img, self.last_ground_truth
             k += 1
 
-    # ------------------------------------------------------ cv2-style get/set
     def get(self, prop):
         m = {
             cv2.CAP_PROP_FRAME_WIDTH: self.width, cv2.CAP_PROP_FRAME_HEIGHT: self.height, cv2.CAP_PROP_FPS: self.fps,
@@ -367,7 +344,6 @@ class SimulatedCamera:
             return False
         return True
 
-    # ---------------------------------------------------------------- output
     def overlay(self, img=None, gt=None, **kw):
         img = self.last_frame if img is None else img
         gt = self.last_ground_truth if gt is None else gt

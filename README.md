@@ -1,34 +1,82 @@
 # AutoHoops
 
-AutoHoops is our final project for EECS 149/249A at UC Berkeley. We're building an automated basketball shooter using the EastPoint Movin' Hoops tabletop basketball game.
+A camera tracks a moving hoop and a spring launcher on an EastPoint tabletop game.
+The laptop estimates hoop phase, predicts the arrival bearing and corrects yaw
+using visual feedback. A Pico 2 W drives the GP0 yaw servo and GP1 press servo.
+The simulator model and textures were generated with Claude using reference images of the game.
 
-The idea is to track a moving basketball hoop, predict where it'll be when the ball arrives, and time the shot accordingly. We're exploring two different ways of tracking the hoop: computer vision and IR break-beam sensors, and comparing how well each approach works.
+## Start here
 
-## How it works
+Run from the repository root on macOS with Python 3.12 or 3.13. Setup creates the
+shared environment and runs tests. The synthetic dashboard needs no camera or Pico.
 
-Our setup uses a USB webcam for computer vision, IR break-beam sensors for detecting hoop crossings, and a Raspberry Pi Pico to control a servo attached to the game's spring-loaded launcher.
+```sh
+autohoops-sim/setup.sh
+PY=autohoops-sim/.venv/bin/python
+"$PY" -m backend.station --demo --auto
+```
 
-We're experimenting with different firing strategies, including simple sensor-triggered firing, predicting the hoop's motion, and adjusting shot timing based on previous attempts.
+| Task | Command |
+|---|---|
+| Interactive simulator with vision | `autohoops-sim/launch.sh mechanism --vision` |
+| Rendered moving-hoop feedback test | `"$PY" -m backend.check_sim --moving --video output/vision/backend-moving.mp4` |
+| Backend, vision and forecast tests | `./verify.sh` |
+| Add simulator tests, a moving shot and cancellation | `./verify.sh --full` |
+| Live camera preview with simulated outputs | `"$PY" -m backend.station --auto --source 0` |
 
-One of the things we're particularly interested in is how camera-based tracking compares to break-beam-based timing in terms of accuracy, latency, and shooting performance. The game also has a random movement mode, which makes predicting the hoop's position more challenging.
+Use `autohoops-sim/launch.sh mechanism --auto-shoot` to watch the robot
+controller drive the simulated mechanism. The interactive mechanism, rendered
+check and replay all use the same `Station` and Pico command parser as the robot.
+The full simulator suite requires Metal and shared memory.
 
-## Simulation
+## Physical rig
 
-We built a 3D simulation of the game so we can develop and test our vision code without always needing the physical setup. The model and textures were generated with Claude using reference images of the actual game.
+Use the [camera and marker guide](vision_detection/RIG.md) and
+[station setup](backend/README.md) first. Camera intrinsics, servo references
+and logs stay local. Verify travel and clearance unloaded. Run one client at a time.
+**Arm AUTO can fire without further input.** Space stops PWM. Keep the servo power
+disconnect accessible.
 
-## Hardware
+```sh
+PY=autohoops-sim/.venv/bin/python
+ls /dev/cu.usbmodem*
+PORT=/dev/cu.usbmodem1101    # match the connected Pico
+```
 
-Our setup includes:
+Choose one command. Calibration sends the starting pulse on Arm. The full-range
+GP1 example assumes 572 µs is a verified rest on this linkage.
 
-- EastPoint Movin' Hoops basketball game
-- Raspberry Pi Pico 2 W
-- USB webcam
-- High-torque servo for controlling the launcher
-- IR break-beam sensors
-- External 5V power supply
+```sh
+"$PY" -m backend.calibrate_yaw jog --port "$PORT" --speed 20
+"$PY" -m backend.calibrate_press jog --port "$PORT" --full-range --speed 200 --start-us 572
+"$PY" -m backend.yaw_pid --port "$PORT" --kp 0.28 --ki 0.65 --kd 0.008
+"$PY" -m backend.station --port "$PORT"
+"$PY" -m backend.station --port "$PORT" --auto
+"$PY" -m backend.station --port "$PORT" --auto --collect --horizon-s 0.466
+```
+
+[Station settings](backend/config.json) · [Yaw map](backend/yaw_map.json) ·
+[Press map](backend/press_map.json) · [Forecast evaluation](backend/collection/README.md) ·
+[Simulator guide](autohoops-sim/README.md)
 
 ## Team
 
 Nathan Ou, Timothy Park, Surya Suresh
 
 UC Berkeley — EECS 149/249A, Fall 2026
+
+## Where to make changes
+
+| Directory or file | Responsibility |
+|---|---|
+| [backend/station.py](backend/station.py) | Live and preview sessions, ball detection gates, preload and fire decisions |
+| [backend/aim/](backend/aim/) | Hoop prediction, yaw filtering, PID and pulse mapping shared by the station and GP0 tool |
+| [backend/calibration/](backend/calibration/) | Manual jog window, commands and measurement logging for either servo |
+| [backend/usb.py](backend/usb.py) and [backend/pico/](backend/pico/) | USB session and temporary MicroPython programs loaded by the station and calibration tools |
+| [backend/replay.py](backend/replay.py) | Virtual Pico, replay clock and CAD mechanism adapter |
+| [vision_detection/](vision_detection/) | Camera calibration, tag and ball tracking, printable targets |
+| [autohoops-sim/](autohoops-sim/) | Rendered mechanism and physics model |
+| [backend/collection/](backend/collection/) | Session logging, flight scoring, conformal evaluation and Matplotlib figures |
+
+Keep recordings and machine-specific calibration in the ignored local `output/` directory.
+Run `./verify.sh` for tests and command checks. Add `--full` for the simulator and rendered feedback checks.

@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import numpy as np
-import yaml
 
 from . import geometry as G
 from .geometry import MeshData, T, Rx, Ry, Rz
@@ -52,6 +51,7 @@ class ProductModel:
     hoops: dict[str, HoopInfo] = field(default_factory=dict)
     cup_centers: dict[str, np.ndarray] = field(default_factory=dict)
     textures: dict[str, Path] = field(default_factory=dict)
+    markers: dict[str, dict] = field(default_factory=dict)  # scene node -> printed square
     mechanism: dict | None = None   # loaded mechanism.json when the servos are fitted
 
     def add(self, *a, **k):
@@ -66,12 +66,6 @@ class ProductModel:
         raise KeyError(name)
 
 
-def load_params(path) -> dict:
-    with open(path) as f:
-        return yaml.safe_load(f)
-
-
-# =============================================================================
 def build_product(params: dict, texture_dir: Path | None = None) -> ProductModel:
     P = params
     M = ProductModel(params=P)
@@ -85,8 +79,8 @@ def build_product(params: dict, texture_dir: Path | None = None) -> ProductModel
     mech = P.get("mechanism") or {}
     mech = load_mechanism() if mech.get("enabled") else None
     if mech:
-        # The exported cam tables describe one specific deck and tab profile.
-        # Keep the measured court and rim, and use the matching contact surfaces.
+        # the exported cam tables describe one specific deck and tab profile.
+        # keep the measured court and rim, and use the matching contact surfaces.
         game = mech["game"]
         P["base"]["rim_height"] = game["deck_z"]
         P["launcher"]["pod_top_z"] = game["pod_top_z"]
@@ -119,7 +113,6 @@ def build_product(params: dict, texture_dir: Path | None = None) -> ProductModel
     return M
 
 
-# -----------------------------------------------------------------------------
 def _build_tower(M, P, x_face):
     tw = P["tower"]
     base = P["base"]
@@ -128,7 +121,7 @@ def _build_tower(M, P, x_face):
     M.add("tower", "product", np.eye(4), None)
     M.add("tower_body", "tower", np.eye(4), body, "tower_plastic")
 
-    # IMG_1022 shows a straight shoulder above a thicker lower housing.
+    # photo IMG_1022 shows a straight shoulder above a thicker lower housing.
     court_z, z_top, reach = base["court"]["z_at_tower"], tw["apron_top_z"], tw["apron_reach"]
     n_arc = 2
     prof_x = np.array([x_face + reach, x_face])
@@ -140,12 +133,12 @@ def _build_tower(M, P, x_face):
         # solid apron: polygon in XZ, extruded across Y
         poly = np.vstack([np.c_[prof_x, prof_z], [x_face - 0.001, z_top], [x_face - 0.001, 0],
                           [x_face + reach, 0]])
-        solid = G.extrude(poly, apron_w, z0=-apron_w / 2)  # XY polygon extruded along Z
+        solid = G.extrude(poly, apron_w, z0=-apron_w / 2)  # an XY polygon extruded along Z
         # map polygon-plane (x,y)->(x,z), extrusion z->y
         Mx = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1.0]])
         solid = solid.transformed(Mx)
         M.add(f"tower_apron_{side}", "tower", Rz(rot), solid, "tower_plastic")
-        # Logo on the shoulder.
+        # logo on the shoulder.
         pos, uv, faces = [], [], []
         arc = np.r_[0, np.cumsum(np.hypot(np.diff(prof_x), np.diff(prof_z)))]
         arc /= arc[-1]
@@ -171,7 +164,7 @@ def _build_tower(M, P, x_face):
         slot = slot.transformed(T(x_face + 0.0004, 0, tw["slot_z"]) @ Ry(np.pi / 2) @ Rz(np.pi / 2))
         M.add(f"tower_slot_{side}", "tower", Rz(rot), slot, "slot_dark", cast_shadow=False)
 
-    # Buttons (red side edge of the top surface)
+    # buttons (red side edge of the top surface)
     b = tw["buttons"]
     r = b["diameter"] / 2
     prof = [(1e-6, b["height"]), (r * 0.55, b["height"] * 0.97), (r * 0.9, b["height"] * 0.8), (r, b["height"] * 0.55), (r, 0)]
@@ -184,7 +177,6 @@ def _build_tower(M, P, x_face):
         M.add(f"tower_button_bezel_{i}", "tower", T(x_face + b["x_from_red_face"], y, tw["height"]), ring, "black_plastic")
 
 
-# -----------------------------------------------------------------------------
 def _lane_plan(P, x_face, pod_x, W):
     """Plan outline (lane frame) of one base half: straight taper, then the rounded launcher end."""
     from scipy.interpolate import CubicSpline
@@ -213,7 +205,7 @@ def _build_lane(M, P, side, lane, x_face, x_end, W):
     plan = _lane_plan(P, x_face, pod_x, W)
     x_taper, slope = _taper(P, x_face, pod_x, W)
 
-    # --- deck slab with holes for the court and the launcher cup -------------
+    # deck slab with holes for the court and the launcher cup
     x_c0 = x_face
     x_c1 = pod_x - c["end_from_launcher"]
     w0, w1 = c["width_at_tower"], c["width_at_end"]
@@ -223,7 +215,7 @@ def _build_lane(M, P, side, lane, x_face, x_end, W):
     deck = G.extrude(plan, b["deck_thickness"], holes=[hole, cup], z0=deck_z0)
     M.add(f"base_deck_{side}", lane, np.eye(4), deck, "black_plastic")
 
-    # Tapered rails rise independently of the printed court and swivel deck.
+    # tapered rails rise independently of the printed court and swivel deck.
     height = b["rail_top_at_tower"] - rim_h
     for sgn in (-1, 1):
         rise = np.eye(4)
@@ -232,7 +224,7 @@ def _build_lane(M, P, side, lane, x_face, x_end, W):
         rail = _xz_prism([(x_face, rim_h), (x_taper, rim_h), (x_face, rim_h + height)], y0, y1)
         M.add(f"base_rail_{side}_{sgn}", lane, rise, rail, "black_plastic")
 
-    # --- side walls with foot arch cut-outs, sheared to follow the taper -------
+    # side walls with foot arch cut-outs, sheared to follow the taper
     fa = b["foot_arch"]
     xa, xb = x_face + fa["start_from_tower"], x_face + fa["end_from_tower"]
     xs0, xs1 = x_face - 0.001, x_taper + 0.001
@@ -254,7 +246,7 @@ def _build_lane(M, P, side, lane, x_face, x_end, W):
     skirt = G.box(0.012, W - 0.004, deck_z0 + 0.001, center=(x_face + 0.006, 0, (deck_z0 + 0.001) / 2))
     M.add(f"base_towerskirt_{side}", lane, np.eye(4), skirt, "black_plastic")
 
-    # --- court insert (tapered, textured) --------------------------------------
+    # court insert (tapered, textured)
     z0, z1 = c["z_at_tower"], c["z_at_end"]
     # the texture is a full rectangle; a fine grid keeps its mapping straight on the trapezoid
     nx, ny = 24, 9
@@ -279,7 +271,6 @@ def _build_lane(M, P, side, lane, x_face, x_end, W):
     M.add(f"court_support_{side}", lane, np.eye(4), slab.transformed(incline), "black_plastic")
 
 
-# -----------------------------------------------------------------------------
 def _side_net_outline(sn, rim_h):
     """Panel outline in panel coords (a: along lane from tower edge, b: height above table)."""
     Lp, top = sn["length"], sn["top_z"]
@@ -297,7 +288,7 @@ def _build_side_nets(M, P, side, lane, x_face, x_end, W):
     outline = _side_net_outline(sn, rim_h)
     fw, ft = sn["frame_width"], sn["frame_thickness"]
     bw, bt = sn["lattice_bar_width"], sn["lattice_bar_thickness"]
-    # Frame (closed sweep along outline, inset by half the frame width)
+    # frame (closed sweep along outline, inset by half the frame width)
     from shapely.geometry import Polygon, LineString
     poly = Polygon(outline)
     frame_path = np.array(poly.buffer(-fw / 2, join_style=1).exterior.coords)
@@ -305,7 +296,7 @@ def _build_side_nets(M, P, side, lane, x_face, x_end, W):
     path3 = np.c_[frame_path[:, 0], np.zeros(len(frame_path)), frame_path[:, 1]]
     frame = G.sweep(path3[:-1], G.rect_section(fw, ft, r=0.0012, n=2), closed_path=True, up=(0, 1, 0))
     meshes = [frame]
-    # Diamond lattice bars at +-45 deg clipped to the inner polygon
+    # diamond lattice bars at +-45 deg clipped to the inner polygon
     inner = poly.buffer(-fw * 0.9)
     cw_, ch_ = sn["lattice_cell_width"], sn["lattice_cell_height"]
     slope = ch_ / cw_
@@ -334,7 +325,7 @@ def _build_side_nets(M, P, side, lane, x_face, x_end, W):
     for z in sn.get("tower_clip_z", []):
         meshes.append(G.box(0.008, ft * 1.7, 0.006, center=(0.003, 0, z)))
     panel = G.merge(meshes)
-    # Vertical panel with its outer face flush with the tower's side wall. The straight
+    # vertical panel with its outer face flush with the tower's side wall. The straight
     # edge (a = 0) sits against the tower face over its full height.
     tw = P["tower"]["width"]
     hw = tw / 2 - ft / 2 + sn.get("offset_from_tower_side", 0.0)
@@ -353,7 +344,6 @@ def _resample(pts, step):
     return np.stack([np.interp(s, d, pts[:, i]) for i in range(pts.shape[1])], 1)
 
 
-# -----------------------------------------------------------------------------
 def _board_outline_2d(hp):
     """Front outline (y, z-from-bottom) of the backboard: straight sides, arched top
     edge (sagitta ``board_arch_sagitta``) and rounded top corners."""
@@ -409,7 +399,7 @@ def _build_hoop(M, P, side, lane, x_face, lane_matrix):
     # face lies in XY with normal +Z ; map to carriage: normal +X, poly x->Y, poly y->Z
     Mface = np.array([[0, 0, 1, thick + 0.0003], [1, 0, 0, 0], [0, 1, 0, z_b], [0, 0, 0, 1.0]])
     M.add(f"backboard_face_{side}", group, np.eye(4), face.transformed(Mface), "board_white", cast_shadow=False, semantic="backboard")
-    # LED display window
+    # front LED display window
     d = hp["display"]
     led = G.planar_quad(d["width"], d["height"])
     Mled = np.array([[0, 0, 1, thick + 0.0006], [1, 0, 0, 0], [0, 1, 0, z_b + d["center_from_bottom"]], [0, 0, 0, 1.0]])
@@ -417,7 +407,7 @@ def _build_hoop(M, P, side, lane, x_face, lane_matrix):
     # back face (the white back is visible over the tower from the other side)
     # (body already closed)
 
-    # --- rim -----------------------------------------------------------------
+    # rim
     R_out = rp["outer_diameter"] / 2
     R_in = R_out - rp["radial_width"]
     bh = rp["band_height"]
@@ -440,7 +430,7 @@ def _build_hoop(M, P, side, lane, x_face, lane_matrix):
     gusset = gusset.transformed(T(thick + 0.0028, 0, rim_top - 0.0028) @ np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1.0]]))
     M.add(f"rim_bracket_{side}", group, np.eye(4), G.merge([plate, vplate, gusset]), color, semantic="hoop_other")
 
-    # --- moulded net -----------------------------------------------------------
+    # moulded net
     Hn = npar["height"]
     Rb = npar["bottom_diameter"] / 2
     ncol, nrow = npar["columns"], npar["rows"]
@@ -455,21 +445,21 @@ def _build_hoop(M, P, side, lane, x_face, lane_matrix):
     dth = np.pi / ncol
     band = npar["bottom_band"]
     s_end = 1 - band / Hn
+    ss = np.linspace(0, s_end, 12)
+    section = G.circle_section(bar / 2, 6)
     for k in range(ncol):
         th0 = 2 * np.pi * k / ncol
         for sgn in (1, -1):
-            ss = np.linspace(0, s_end, 12)
             pts = np.array([cone_pt(th0 + sgn * dth * nrow * s / s_end, s) for s in ss])
-            bars.append(G.sweep(pts, G.circle_section(bar / 2, 6), caps=True))
+            bars.append(G.sweep(pts, section, caps=True))
     # bottom band ring
     zb = -Hn
     band_prof = [(Rb - 0.0007, zb), (Rb + 0.0007, zb), (Rb + 0.0007, zb + band), (Rb - 0.0007, zb + band), (Rb - 0.0007, zb)]
-    bars.append(G.flat(G.lathe(band_prof, 64)) if False else G.lathe(band_prof, 64))
-    # mid ring for rigidity (seen in photos as the diamond intersections)
+    bars.append(G.lathe(band_prof, 64))
     net = G.merge(bars)
     M.add(f"net_{side}", group, T(rim_x, 0, rim_top), net, color, semantic="net")
 
-    # --- black stub under the board ---------------------------------------------
+    # black stub under the board
     st = hp["stub"]
     stub = G.cylinder(st["diameter"] / 2, st["length"], 32, center=(thick * 0.45, st["y_offset"], z_b - st["length"] / 2))
     M.add(f"carriage_stub_{side}", group, np.eye(4), stub, "black_plastic", semantic="hoop_other")
@@ -488,7 +478,6 @@ def _build_hoop(M, P, side, lane, x_face, lane_matrix):
     )
 
 
-# -----------------------------------------------------------------------------
 def _xz_prism(profile, y0, y1):
     """Extrude a closed x-z profile from y0 to y1."""
     to_xz = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1.0]])
@@ -573,7 +562,7 @@ def _build_launcher(M, P, side, lane, x_end):
     root = _xz_prism([(hx, hz - 0.001), (x0 + 0.003, z0 - 0.005), (x0 + 0.003, z0 - 0.0005), (hx, hz + hr - 0.0002)], -bi + 0.0004, bi - 0.0004)
     arm = G.merge([plate, bowl, tab, boss, post, roll, root])
     M.add(f"launcher_arm_{side}", lg, T(-hx, 0, -hz), arm, color, semantic="launcher")
-    # The arm mesh and cup are deck-relative. H already adds the deck height.
+    # the arm mesh and cup are deck-relative. H already adds the deck height.
     r = P["balls"]["diameter"] / 2
     seat = np.sqrt(r * r - cr * cr) if cr < r else r - cd
     ball = np.array([cx - hx, 0, z0 + m * (cx - x0) + seat - hz, 1])
@@ -597,7 +586,7 @@ def _build_balls(M, P, x_face, x_end):
     rng = np.random.default_rng(11)
     x_court_end = x_end - P["launcher"]["center_from_end"] - c["end_from_launcher"]
     placed = []
-    # Keep the spare balls along both rails, clear of the loaded cup in the webcam.
+    # keep the spare balls along both rails, clear of the loaded cup in the webcam.
     for side, n, sgn in (("red", bp["placed_on_court"], 1), ("blue", bp["placed_on_court_blue"], -1)):
         x_g = x_court_end - r - 0.006
         for i in range(n):

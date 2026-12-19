@@ -1,5 +1,5 @@
-# Randomisation preset: realistic
-# The kind of variation you'd see across real rooms, desks, times of day and
+# randomisation preset: realistic
+# the kind of variation you'd see across real rooms, desks, times of day and
 # webcam placements.
 name: realistic
 lighting:

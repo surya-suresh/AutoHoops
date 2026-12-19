@@ -1,0 +1,22 @@
+{
+  "camera": {"device": 0, "width": 1280, "height": 720, "fps": 30},
+  "pid": {"kp": 0.28, "ki": 0.65, "kd": 0.008, "integral_limit_deg": 3.0, "derivative_tau_s": 0.06},
+  "yaw": {"limit_deg": 30, "rate_deg_s": 120, "tolerance_deg": 0.7, "settle_ms": 80,
+          "max_settle_rate_deg_s": 4.0, "fire_tolerance_deg": 5.0},
+  "yaw_filter": {"command_delay_s": 0.067, "response_s": 0.055,
+                 "measurement_deg": 0.35, "accel_deg_s2": 1200},
+  "yaw_tracking": {"smoothing_s": 0.060, "accel_deg_s2": 950, "ramp_ms": 32,
+                   "reacquire_frames": 3},
+  "ball": {"present_frames": 5, "unknown_allowance": 3, "empty_frames": 3},
+  "prediction": {
+    "horizon_s": 0.466, "period_s": 2.831,
+    "yaw_lead_s": 0.21, "hoop_gap_s": 0.25,
+    "max_fit_error_m": 0.004
+  },
+  "communication": {"max_age_ms": 150},
+  "logging": {"enabled": true, "directory": "output/vision/runs"},
+  "profiles": {
+    "sim": {"pid": {"derivative_tau_s": 0.03}},
+    "physical": {"prediction": {"period_s": 2.93}}
+  }
+}

@@ -38,7 +38,7 @@ def solids(mesh):
         tm.update_faces((q[:, 0] != q[:, 1]) & (q[:, 1] != q[:, 2]))
         out, open_ = [], 0
         for c in tm.split(only_watertight=False, repair=False):
-            # A coarse weld can collapse a component. Only the signed volume
+            # a coarse weld can collapse a component. Only the signed volume
             # is needed here, so avoid a centroid division on zero volume.
             if c.is_watertight and np.sum(c.triangles[:, 0, 0] * c.triangles_cross[:, 0]) < 0:
                 c.invert()
@@ -89,7 +89,7 @@ class Checker:
         for a, b in self.pairs:
             if not sim.renderer.nodes[a].visible:     # nose variants that are not fitted
                 continue
-            # Skip exact solid intersections only when the bounding boxes
+            # skip exact solid intersections only when the bounding boxes
             # are disjoint. Check every potentially touching component pair.
             v = sum((p ^ q).volume() for p, x in zip(world[a], bounds[a])
                     for q, y in zip(world[b], bounds[b])
