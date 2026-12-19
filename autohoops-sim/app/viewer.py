@@ -1,12 +1,12 @@
-"""Interactive 3D viewer (pygfx + Dear ImGui).
+"""Interactive 3D viewer for the game, the simulated webcam and the servo launcher.
 
-Run with ./launch.sh. Mouse: left-drag orbit, right-drag pan, scroll zoom.
+Start it with ./launch.sh. Mouse: left-drag orbit, right-drag pan, scroll zoom.
 Keys: WASD/QE fly (Shift faster), Space pause, . step, R reset view,
 1-9 preset views, V webcam viewpoint, F frustum, G label overlay, H hide GUI,
-L launch a ball in practice mode or with the mechanism fitted.
+L shoot (in practice mode or with the servos).
 
-The view camera is separate from the simulated webcam, which is set up in the
-"Webcam" panel or configs/camera.yaml.
+The camera you fly around with is separate from the simulated webcam. Set the
+webcam up in the "Webcam" panel or in configs/camera.yaml.
 """
 from __future__ import annotations
 
@@ -33,7 +33,8 @@ from simulation.config import load_yaml, save_yaml, ROOT as SIM_ROOT
 from simulation.renderer import camera_world_matrix
 from simulation.environment import WOOD_PRESETS
 
-PRESETS = {  # name: (position, target)
+# Each view is (camera position, point it looks at), in metres.
+PRESETS = {
     "1 Hero 3/4": ((0.95, 0.75, 0.62), (0.0, 0.0, 0.06)),
     "2 Red player": ((0.75, 0.0, 0.26), (0.05, 0.0, 0.14)),
     "3 Top": ((0.0, 0.0001, 1.05), (0.0, 0.0, 0.05)),
@@ -67,13 +68,13 @@ class Viewer:
         self.renderer = gfx.WgpuRenderer(self.canvas)
         self.device = self.renderer.device
 
-        # inspection camera
+        # The camera the user flies around
         self.view_cam = gfx.PerspectiveCamera(45, size[0] / size[1], depth_range=(0.01, 30))
         self.view_cam.world.reference_up = (0, 0, 1)
         self.controller = gfx.OrbitController(self.view_cam, register_events=self.renderer)
         self.set_preset("1 Hero 3/4")
 
-        # overlay scene (gizmos)
+        # Frustum and label markers, drawn over the scene
         self.overlay = gfx.Scene()
         self.frustum_obj = None
         self.gt_markers = gfx.Group()
@@ -83,7 +84,7 @@ class Viewer:
         self.show_gt3d = True
         self._build_frustum()
 
-        # state
+        # State
         self.playing = True
         self.time_scale = 1.0
         self.preview_on = True
@@ -122,7 +123,7 @@ class Viewer:
         if stream:
             self.toggle_stream(stream_name)
 
-        # viewer controls
+        # Side panel
         from wgpu.utils.imgui import ImguiRenderer
         self.gui = ImguiRenderer(self.device, self.canvas)
         self.gui.set_gui(self._draw_gui)
@@ -153,7 +154,7 @@ class Viewer:
         border = np.concatenate([
             np.c_[np.linspace(e, W + e, n), np.full(n, e)], np.c_[np.full(n, W + e), np.linspace(e, H + e, n)],
             np.c_[np.linspace(W + e, e, n), np.full(n, H + e)], np.c_[np.full(n, e), np.linspace(H + e, e, n)]])
-        und = m.undistort_pixels(border)      # true (distorted) field of view boundary
+        und = m.undistort_pixels(border)  # image border, with lens distortion undone
         rays = np.c_[und, np.ones(len(und))] * depth
         pts_w = rays @ m.R_wc.T + m.position
         segs = []
@@ -161,8 +162,8 @@ class Viewer:
             segs += [pts_w[i], pts_w[(i + 1) % len(pts_w)]]
         for k in (0, n, 2 * n, 3 * n):
             segs += [m.position, pts_w[k]]
-        segs += [m.position, tgt]  # optical axis to the look-at target
-        # small "up" tick on the top edge
+        segs += [m.position, tgt]  # line from the webcam to the point it looks at
+        # short line on the top edge showing which way is up
         top = (pts_w[n // 2] + pts_w[n // 2 - 1]) / 2
         segs += [top, top - m.R_wc[:, 1] * depth * 0.12]
         pos = np.array(segs, np.float32)
@@ -223,6 +224,7 @@ class Viewer:
             self.stream = None
             self.status = "streaming stopped"
 
+    # Keyboard and window events
     def _on_key(self, ev):
         k = ev["key"].lower() if len(ev["key"]) == 1 else ev["key"]
         down = ev["event_type"] == "key_down"
@@ -277,6 +279,7 @@ class Viewer:
         if np.any(d):
             self.view_cam.local.position = tuple(np.asarray(self.view_cam.local.position) + d * speed)
 
+    # Vision tracking and shooting
     def _stop_robot(self):
         if self.robot:
             self.robot.close()
@@ -337,7 +340,7 @@ class Viewer:
         self.sim.set_shooting(True)
         self.sim.motion_cfg.update(mode="manual", initial_position_m=0.0)
         self.sim.set_manual_position(0.0)
-        # the removable side panels are absent in the measurement videos.
+        # the side nets were taken off in the videos used for the measurements
         for lane in ("red", "blue"):
             for side in ("left", "right"):
                 self.sim.renderer.set_visible(f"side_net_{lane}_{side}", False)
@@ -347,7 +350,7 @@ class Viewer:
         self._update_arc()
 
     def _update_arc(self):
-        # inspection overlay only. Keep the webcam and its vision pipeline clean.
+        # Drawn in the viewer only, so the webcam doesn't see it.
         if self.arc is not None:
             self.overlay.remove(self.arc)
             self.arc = None
@@ -400,6 +403,7 @@ class Viewer:
         self.vision_timestamp = timestamp
         self.vision_camera_model = self.webcam.model
 
+    # Webcam capture and preview
     def _capture(self):
         t0 = time.perf_counter()
         need_gt = self.preview_overlay or self.show_gt3d or self.recorder is not None or self.stream is not None
@@ -438,14 +442,16 @@ class Viewer:
         if texture is None or texture.size[:2] != (W, H):
             if ref is not None:
                 self.gui.backend.unregister_texture(ref)
+            # The window shows these bytes as they are, so the texture must not be sRGB.
             texture = self.device.create_texture(
-                size=(W, H, 1), format=wgpu.TextureFormat.rgba8unorm,  # canvas is non-sRGB (bgra8unorm): pass bytes through
+                size=(W, H, 1), format=wgpu.TextureFormat.rgba8unorm,
                 usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST)
             ref = self.gui.backend.register_texture(texture.create_view())
         self.device.queue.write_texture({"texture": texture, "mip_level": 0, "origin": (0, 0, 0)},
                                         rgba, {"offset": 0, "bytes_per_row": W * 4}, (W, H, 1))
         return texture, ref
 
+    # Main loop
     def tick(self):
         now = time.perf_counter()
         dt = min(now - self.last_wall, 0.1)
@@ -453,7 +459,7 @@ class Viewer:
         self.fps_hist = (self.fps_hist + [dt])[-60:]
         if self.playing:
             step = dt * self.time_scale
-            # keep virtual time within the Pico watchdog on slow displays.
+            # On a slow display, take steps no longer than one webcam frame, or the Pico would time out.
             self.sim.step(min(step, 1 / self.webcam.fps) if self.robot else step)
         if self.arc is not None and self.sim.shot and self.arc_yaw != self.sim.shot.yaw_deg:
             self._update_arc()
@@ -483,6 +489,7 @@ class Viewer:
         cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGBA2BGR))
         return path
 
+    # Side panel
     def _draw_gui(self):
         io = imgui.get_io()
         W, H = io.display_size.x, io.display_size.y
@@ -730,12 +737,20 @@ class Viewer:
                 if imgui.button(f"Cycle servo##{side}"):
                     m.fire()
                 imgui.same_line()
-            imgui.text(f"{st.phase} | tab {st.drop_m * 1000:.1f} mm | nose fold {st.fold_deg:.0f} deg | shots {st.shots}")
+            imgui.text(f"{st.phase} | tab {st.drop_m * 1000:.1f} mm | nose fold {st.fold_deg:.0f} deg"
+                       + (f" | elbow {st.elbow_deg:.0f} deg" if m.has_elbow else "") + f" | shots {st.shots}")
             noses = list(m.mech["cam"]["noses"])
             ch, i = imgui.combo(f"cam nose##{side}", noses.index(m.nose), noses)
             if ch and st.phase == "parked":
                 m.set_adjust(nose=noses[i])
+                m.pose(cam=st.cam_deg)
                 self.sim.apply()
+            if m.has_elbow:
+                ch, v = imgui.slider_float(f"elbow fold, by hand (deg)##{side}", m.elbow_preview, 0.0, 90.0, "%.0f")
+                if ch and st.phase == "parked":
+                    m.elbow_preview = v
+                    m.pose(cam=st.cam_deg)
+                    self.sim.apply()
             if imgui.tree_node(f"Mount adjusters (mm)##{side}"):
                 for k, (lo, hi) in m.ranges.items():
                     ch, v = imgui.slider_float(f"{k}##{side}", m.adjust[k], lo, hi, "%.1f")
@@ -980,12 +995,13 @@ class Viewer:
             self.toggle_stream()
         imgui.text_disabled("Vision source: sim:autohoops_cam")
 
+    # Applying changes made in the panel
     def _cfg_change(self, changes):
         try:
             self.webcam.configure(changes)
             self._build_frustum()
             self.last_capture_t = -1e9
-        except Exception as e:  # keep the GUI alive on invalid input
+        except Exception as e:  # an invalid setting shows a message instead of closing the viewer
             self.status = f"camera config error: {e}"
 
     def _sensor_change(self, changes):
@@ -1035,12 +1051,15 @@ def main(argv=None):
     mode.add_argument("--practice", action="store_true", help="inspect a centered red-lane shot in slow motion, L to launch")
     ap.add_argument("--hoop-replay", choices=("1032", "1033"), help="replay the measured hoop offsets from one recording")
     ap.add_argument("--screenshot", default=None, help="render offscreen and save a screenshot of the full UI, then exit")
-    ap.add_argument("--preset", choices=list("123456789"), help="initial inspection view preset number")
-    ap.add_argument("--overlay", action="store_true", help="start with the GT overlay enabled")
+    ap.add_argument("--preset", choices=list("123456789"), help="view to start from")
+    ap.add_argument("--overlay", action="store_true", help="start with the label overlay on")
     ap.add_argument("--mechanism", action="store_true", help="fit the printed servo mechanism (raises the game 45 mm)")
     ap.add_argument("--fire", type=float, default=None, help="with --mechanism --screenshot: cam angle to show (0 = release)")
     ap.add_argument("--yaw", type=float, default=0.0, help="with --mechanism: launcher yaw in degrees")
-    ap.add_argument("--run-seconds", type=float, default=0, help="close the window after N seconds (smoke tests)")
+    ap.add_argument("--nose", default=None, help="with --mechanism: fit this nose (S12, M15, L18, X22, or X22T for the two-joint nose)")
+    ap.add_argument("--elbow", type=float, default=0.0, help="with --nose X22T: how far to fold the second joint while parked (deg)")
+    ap.add_argument("--hide-ui", action="store_true", help="start with the panels hidden (H toggles them)")
+    ap.add_argument("--run-seconds", type=float, default=0, help="close the window after N seconds")
     a = ap.parse_args(argv)
     if a.practice and a.hoop_replay:
         ap.error("--practice centers the hoop and cannot be used with --hoop-replay")
@@ -1062,7 +1081,12 @@ def main(argv=None):
     elif a.vision or a.masks:
         v.set_vision_tracking(True)
     v.show_vision_masks = a.masks
+    v.gui_visible = not a.hide_ui
     for m in v.sim.launchers.values():
+        if a.nose:
+            m.set_adjust(nose=a.nose)
+            m.elbow_preview = a.elbow
+            m.pose(cam=m.park)
         m.aim(a.yaw)
         if a.screenshot:
             m.pose(yaw=a.yaw, cam=a.fire)

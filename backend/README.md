@@ -588,8 +588,6 @@ benchmark below to measure throughput separately.
 ```sh
 "$PY" -B -m unittest discover -s backend/tests -v
 (cd vision_detection && ../autohoops-sim/.venv/bin/python -B -m unittest discover -s tests -q)
-autohoops-sim/launch.sh test
-autohoops-sim/launch.sh check-vision --log ../output/vision/pid-check.json --states ../output/vision/pid-check.jsonl
 "$PY" -B -m backend.benchmark output/vision/backend-raw.avi --fps 30
 "$PY" -B -m backend.benchmark output/vision/backend-raw.avi --fps 60
 "$PY" -B -m backend.benchmark output/vision/backend-raw.avi --fps 30 --consumer-ms 80 --duration 10

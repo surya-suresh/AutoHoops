@@ -1,8 +1,8 @@
-"""Simulation state: product, environment, hoop motion and time.
+"""The simulation: builds the game and the room, then moves the hoops and launchers over time.
 
-t is simulation time and only changes through step() / set_time().
-motion_t is the hoop mechanism's clock; it stops while the motor is off, so
-restarting the motor doesn't make the hoop jump.
+There are two clocks. `t` is simulation time and advances with every step.
+`motion_t` drives the hoops and stops while the motor is off, so switching the
+motor back on continues from where the hoop stopped.
 """
 from __future__ import annotations
 
@@ -25,7 +25,8 @@ class Simulation:
                  motion="configs/hoop_motion.yaml", render="configs/render.yaml",
                  quality: str | None = None, seed: int | None = None, with_renderer: bool = True,
                  overrides: dict | None = None):
-        """overrides: optional {"product": {...}, "environment": {...}, "motion": {...}} deep-merged into configs."""
+        """overrides changes individual settings without editing the YAML files,
+        e.g. {"product": {"mechanism": {"enabled": True}}}."""
         overrides = overrides or {}
         self.product_cfg = deep_update(load_yaml(product), overrides.get("product"))
         self.env_cfg = deep_update(load_yaml(environment), overrides.get("environment"))
@@ -57,6 +58,7 @@ class Simulation:
         self.led_text = {s: self.product_cfg["graphics"].get(f"display_text_{s}", "00") for s in SIDES}
         self.apply()
 
+    # Hoop motion
     def _init_motion(self):
         mc = self.motion_cfg
         self.motion = HoopMotion(mc)
@@ -79,7 +81,7 @@ class Simulation:
         self.apply()
 
     def hoop_offset(self, side: str, motion_t: float | None = None) -> float:
-        """Lateral carriage offset s (m) along the lane's +y at mechanism time motion_t."""
+        """How far (m) the hoop is from the middle of its slot, positive to its player's right."""
         mt = self.motion_t if motion_t is None else motion_t
         if side == "red":
             return self.motion.position(mt)
@@ -90,7 +92,7 @@ class Simulation:
         return self.blue_static
 
     def hoop_offset_derivatives(self, side, motion_t=None, h=1e-4):
-        """(s, ds/dt, d2s/dt2) with respect to SIMULATION time (0 while the motor is stopped)."""
+        """Position, speed and acceleration of the hoop along its slot. Both rates are 0 while the motor is off."""
         mt = self.motion_t if motion_t is None else motion_t
         s0 = self.hoop_offset(side, mt)
         if not self.motor_on:
@@ -101,7 +103,7 @@ class Simulation:
         return s0, v, a
 
     def set_manual_position(self, s: float, side: str = "red"):
-        """Switch to manual mode and place the carriage(s) at offset s (m, lane frame)."""
+        """Switch to manual mode and hold the hoop at offset s (m)."""
         m = self.motion if side == "red" or self.coupling == "mirror" else self.motion_blue
         if m is None:
             self.blue_static = float(s)
@@ -110,17 +112,18 @@ class Simulation:
             m.set_manual(s)
         self.apply()
 
+    # Positions in the world frame
     def carriage_to_world(self, side: str, s: float | None = None) -> np.ndarray:
         h = self.product.hoops[side]
         s = self.hoop_offset(side) if s is None else s
         return h.lane_matrix @ G.T(*(h.carriage_origin + np.array([0.0, s, 0.0])))
 
     def lane_axis_world(self, side: str) -> np.ndarray:
-        """Unit vector (world) of the carriage's +s direction."""
+        """Direction the hoop slides in, as a unit vector in the world frame."""
         return self.product.hoops[side].lane_matrix[:3, 1].copy()
 
     def hoop_state(self, side: str) -> dict:
-        """World-frame kinematic state of a hoop (rim centre at the rim's top plane)."""
+        """Where a hoop is and how it is moving, in the world frame. The rim centre is at the height of the rim's top edge."""
         h = self.product.hoops[side]
         s, v, a = self.hoop_offset_derivatives(side)
         M = self.carriage_to_world(side, s)
@@ -134,8 +137,9 @@ class Simulation:
             "rim_inner_diameter_m": 2 * h.rim_inner_radius, "rim_outer_diameter_m": 2 * h.rim_outer_radius,
         }
 
+    # Shooting
     def set_shooting(self, enabled):
-        """Load a red ball in the cup, or restore it to its original position."""
+        """Put a ball in the red cup, ready to shoot, or put it back on the court."""
         if enabled == (self.shot is not None):
             return
         if enabled:
@@ -151,8 +155,12 @@ class Simulation:
             self.renderer.set_visible("ball_cup_red", not enabled)
         self.apply()
 
+    # Time
     def apply(self, exposure_offset=0.0):
-        """Pose the scene at the frame time or at a sample within its exposure."""
+        """Move the 3D model to match the current state.
+
+        exposure_offset is a moment before or after it (s), used for motion blur.
+        """
         if self.shot is not None:
             self.shot.sync_drive(self.t)
         if self.renderer is None:
@@ -169,7 +177,7 @@ class Simulation:
             self.renderer.set_ball_position(self.shot.position(t, self.hoop_offset("red", mt)))
 
     def step(self, dt: float):
-        """Advance by dt seconds (no-op while paused)."""
+        """Advance by dt seconds. Does nothing while paused."""
         if self.paused:
             return
         if self.shot is not None:
@@ -186,14 +194,14 @@ class Simulation:
         self.apply()
 
     def single_step(self, dt: float):
-        """Advance exactly one step even while paused (frame stepping)."""
+        """Advance one step even while paused."""
         p = self.paused
         self.paused = False
         self.step(dt)
         self.paused = p
 
     def set_time(self, t: float):
-        """Jump to simulation time t (deterministic: motor assumed running since t=0)."""
+        """Jump to time t, as if the motor had been running since t = 0."""
         self.t = float(t)
         self.motion_t = float(t)
         for m in self.launchers.values():
@@ -229,6 +237,7 @@ class Simulation:
             m.reset()
         self.apply()
 
+    # Environment
     def set_environment_config(self, cfg: dict, seed: int | None = None):
         self.env_cfg = copy.deepcopy(cfg)
         self.env = build_environment(self.env_cfg, seed)

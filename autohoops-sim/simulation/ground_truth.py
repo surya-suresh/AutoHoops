@@ -1,11 +1,12 @@
-"""Per-frame labels for the simulated webcam, computed from the same camera
-model that rendered the image.
+"""Labels for each webcam frame: where the hoops are, how they move and what can be seen.
 
-Pixel coordinates follow OpenCV (centre of the top-left pixel is (0, 0)). Boxes
-are [x_min, y_min, x_max, y_max]. "amodal" boxes come from the projected 3D
-geometry and ignore occlusion; "visible" boxes come from the rendered mask.
-rim_center_image is the projected 3D rim centre, which is generally not the
-same point as the bbox centre.
+They are worked out from the 3D model with the same camera that drew the image.
+Boxes are [x_min, y_min, x_max, y_max] in pixels, and the centre of the top-left
+pixel is (0, 0). "amodal" boxes cover the whole object even if something is in
+front of it. "visible" boxes cover only the pixels that can be seen.
+
+rim_center_image is the 3D centre of the rim projected into the image. Because
+of perspective it is usually not the centre of the box.
 """
 from __future__ import annotations
 
@@ -56,7 +57,7 @@ def _to_world(M, pts_c):
 
 
 class GroundTruth:
-    """Computes the ground-truth record for one frame."""
+    """Builds the labels for a frame."""
 
     def __init__(self, sim, options: dict | None = None):
         self.sim = sim
@@ -65,26 +66,28 @@ class GroundTruth:
         o.update(options or {})
         self.opt = o
 
+    # Rim and keypoint geometry
     def keypoints_carriage(self, side):
+        """Named points on the hoop, in the frame that slides with it."""
         h = self.sim.product.hoops[side]
         c = h.rim_center_c
         Ro, bh = h.rim_outer_radius, h.rim_band_height
         bmin, bmax = h.board_box_c
-        xf = bmax[0]  # board front face
+        xf = bmax[0]  # front of the backboard
         P = self.sim.product_cfg["hoop"]
         d = P["display"]
         ol = h.board_outline_c
         top_z = ol[:, 2].max()
         kp = {
             "rim_center": c,
-            "rim_front": c + [Ro, 0, 0],          # toward the player
-            "rim_back": c + [-Ro, 0, 0],          # toward the backboard
+            "rim_front": c + [Ro, 0, 0],          # nearest the player
+            "rim_back": c + [-Ro, 0, 0],          # nearest the backboard
             "rim_left": c + [0, -Ro, 0],          # player's left
             "rim_right": c + [0, Ro, 0],          # player's right
             "rim_bottom_center": c + [0, 0, -bh],
             "net_bottom_center": c + [0, 0, -h.net_height],
             "board_top_center": np.array([xf, 0.0, top_z]),
-            # outline extremes along the diagonals: points ON the board's front-face silhouette
+            # the corners are rounded, so take the point of the outline furthest into each corner
             "board_top_left": ol[np.argmax(-ol[:, 1] + ol[:, 2])],
             "board_top_right": ol[np.argmax(ol[:, 1] + ol[:, 2])],
             "board_bottom_left": ol[np.argmax(-ol[:, 1] - ol[:, 2])],
@@ -105,7 +108,7 @@ class GroundTruth:
         }
 
     def _part_vertices_carriage(self, side, names):
-        """Mesh vertices (carriage frame) of the named product parts -> exact amodal extents."""
+        """All vertices of the named parts, in the frame that slides with the hoop."""
         key = (side, tuple(names))
         cache = self.__dict__.setdefault("_vcache", {})
         if key not in cache:
@@ -118,11 +121,12 @@ class GroundTruth:
         return cache[key]
 
     def rim_world_samples(self, side):
-        """World points on the rim band (outer top + outer bottom circles) at the current state."""
+        """Points around the rim in the world frame, at the hoop's current position."""
         M = self.sim.carriage_to_world(side)
         sm = self._rim_samples_carriage(side)
         return _to_world(M, np.vstack([sm["outer_top"], sm["outer_bottom"], sm["inner_top"]]))
 
+    # Building the labels
     def compute(self, cam, frame_index: int, timestamp_s: float, sem: np.ndarray | None = None,
                 depth: np.ndarray | None = None, rim_stats: dict | None = None) -> dict:
         sim = self.sim
@@ -146,7 +150,7 @@ class GroundTruth:
         if sim.product.markers and sim.renderer is not None:
             gt["markers"] = {}
             for node, marker in sim.product.markers.items():
-                # project the outer black corners in decoded ArUco order.
+                # corners of the black square, in the order cv2.aruco returns them
                 h = marker["size_m"] / 2
                 corners = np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]])
                 world = np.array(sim.renderer.nodes[node].world.matrix)
@@ -168,7 +172,7 @@ class GroundTruth:
         in_front = c_z > cam.near
         in_frame = bool(in_front and -0.5 <= c_uv[0] <= W - 0.5 and -0.5 <= c_uv[1] <= H - 0.5)
 
-        # image-plane velocity / acceleration from the analytic motion (central differences)
+        # speed in the image: project the rim centre just before and just after this moment
         h = 1e-3
         ax = sim.lane_axis_world(side)
         s0 = st["offset_m"]
@@ -191,7 +195,7 @@ class GroundTruth:
         ot = np.vstack([proj["outer_top"], proj["outer_bottom"]])
         inside = (ot[:, 0] >= -0.5) & (ot[:, 0] <= W - 0.5) & (ot[:, 1] >= -0.5) & (ot[:, 1] <= H - 0.5)
         rim_in_frame_fraction = float(inside.mean()) if in_front else 0.0
-        # amodal boxes from the actual mesh vertices (exact w.r.t. the rendered geometry)
+        # boxes around everything, hidden or not, from the vertices that are drawn
         rim_v = cam.project(_to_world(M, self._part_vertices_carriage(side, [f"rim_{side}"])))[0]
         net_v = cam.project(_to_world(M, self._part_vertices_carriage(side, [f"net_{side}"])))[0]
         board_v = cam.project(_to_world(M, self._part_vertices_carriage(side, [f"backboard_{side}", f"backboard_face_{side}"])))[0]
@@ -224,7 +228,7 @@ class GroundTruth:
             "rim_normal_camera": (R_cw @ st["rim_normal_world"]).tolist(),
             "rim_inner_diameter_m": st["rim_inner_diameter_m"],
             "rim_outer_diameter_m": st["rim_outer_diameter_m"],
-            "rim_outline_image": proj["outer_top"].tolist(),   # nominal outer top edge circle (ignores 0.9 mm fillet)
+            "rim_outline_image": proj["outer_top"].tolist(),  # ignores the small rounding of the rim's edge
             "rim_inner_outline_image": proj["inner_top"].tolist(),
             "rim_ellipse": ellipse,
             "velocity_world_mps": vel.tolist(),
@@ -260,7 +264,7 @@ class GroundTruth:
             if rim_stats is not None:
                 full = rim_stats["amodal_px"]
                 rec["rim_amodal_pixels_in_frame"] = full
-                # fraction of the rim's in-frame area that is not occluded (measured before lens remap)
+                # share of the rim that nothing is in front of, counting only the part inside the image
                 rec["rim_visible_fraction"] = float(rim_stats["visible_px"] / full) if full > 0 else 0.0
         rec["visibility"] = self._visibility_state(rec, in_front, in_frame)
         return rec
@@ -277,7 +281,7 @@ class GroundTruth:
             return "in_frame" if in_frame else "partially_out_of_frame"
         if frac <= 0.02:
             return "occluded"
-        if frac < 0.85:  # (the rim's own net hides ~5-10 % of the rim's inner back surface from typical views)
+        if frac < 0.85:  # the net always hides 5 to 10 % of the rim, so that doesn't count as occluded
             return "partially_occluded"
         if not in_frame or b != rec.get("bbox_rim_amodal"):
             return "partially_out_of_frame"
@@ -285,7 +289,7 @@ class GroundTruth:
 
 
 def to_jsonable(gt: dict) -> dict:
-    """Strip numpy arrays (masks/depth) for JSON export."""
+    """Copy of the labels that can be saved as JSON, without the mask and depth images."""
     def conv(x):
         if isinstance(x, dict):
             return {k: conv(v) for k, v in x.items() if not isinstance(v, np.ndarray) or v.ndim <= 1}
@@ -300,7 +304,7 @@ def to_jsonable(gt: dict) -> dict:
 
 
 def draw_overlay(img_bgr: np.ndarray, gt: dict, sides=None, show_keypoints=True, show_mask=False) -> np.ndarray:
-    """Visualise ground truth on a copy of the image (BGR)."""
+    """Draw the labels on a copy of the image."""
     out = img_bgr.copy()
     sides = sides or list(gt["hoops"].keys())
     if show_mask and gt.get("masks") is not None:
@@ -312,7 +316,7 @@ def draw_overlay(img_bgr: np.ndarray, gt: dict, sides=None, show_keypoints=True,
             col[sem == SEMANTIC_IDS[f"backboard_{side}"]] = (200, 200, 60)
         m = col.any(-1)
         out[m] = (0.45 * out[m] + 0.55 * col[m]).astype(np.uint8)
-    S = 4  # sub-pixel drawing shift
+    S = 4  # OpenCV takes coordinates in quarter pixels when shift=2
 
     def P(p):
         return (int(round((p[0]) * S)), int(round((p[1]) * S)))

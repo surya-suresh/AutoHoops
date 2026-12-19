@@ -1,4 +1,4 @@
-"""SimulatedCamera: a simulated USB webcam with a cv2.VideoCapture-style API.
+"""A simulated USB webcam that is used like cv2.VideoCapture.
 
     cam = SimulatedCamera(config="configs/camera.yaml")
     ok, frame = cam.read()     # BGR uint8
@@ -6,9 +6,9 @@
     cam.release()
 
 Modes:
-    deterministic  frame k is taken at t0 + k / fps; same seed -> same output
-    realtime       paced by the wall clock; frames are dropped if the reader is slow
-    external       something else (e.g. the viewer) owns the clock
+    deterministic  frames are exactly 1 / fps apart, and the same seed gives the same images
+    realtime       runs in real time, and drops frames if the reader is too slow
+    external       something else, such as the viewer, advances the simulation
 """
 from __future__ import annotations
 
@@ -62,7 +62,6 @@ class SimulatedCamera:
         self.last_frame = None
         self.last_ground_truth = None
         self.last_timestamp = None
-        self.last_meta = {}
         self._grabbed = None
         self._recorder = None
         self.timings = {}
@@ -102,8 +101,9 @@ class SimulatedCamera:
         self.stop_recording()
         self._opened = False
 
+    # Configuration
     def configure(self, changes: dict):
-        """Deep-merge config changes (same schema as camera.yaml) and rebuild the model."""
+        """Change some settings (laid out as in camera.yaml) and rebuild the camera."""
         deep_update(self.cfg, changes)
         self.model = CameraModel.from_config(self.cfg)
         self.sensor.configure(self.cfg.get("sensor", {}), self.model.width, self.model.height, (self.model.cx, self.model.cy))
@@ -125,8 +125,9 @@ class SimulatedCamera:
         d["fps"] = self.fps
         return d
 
+    # Clock
     def reset(self, seed: int | None = None, start_time: float | None = None):
-        """Rewind to frame 0 (and optionally reseed noise + motion)."""
+        """Go back to frame 0. A new seed changes the image noise and the random hoop motion."""
         if seed is not None:
             self.cfg.setdefault("sensor", {}).setdefault("noise", {})["seed"] = int(seed)
             self.sensor.configure(self.cfg.get("sensor", {}))
@@ -153,7 +154,7 @@ class SimulatedCamera:
             if self._wall0 is None:
                 self._wall0 = now
                 return
-            # next slot strictly after the last delivered frame
+            # wait until the next frame is due, then skip any that were missed
             due = self._wall0 + self.frame_index * dt
             if now < due:
                 time.sleep(due - now)
@@ -166,8 +167,8 @@ class SimulatedCamera:
                 self.sim.step(steps * dt)
             self._sim_slot = slot
             self.frame_index = slot
-        # external: someone else advances the simulation
 
+    # Rendering
     def _render_plan(self):
         m = self.model
         key = (m.width, m.height, m.fx, m.fy, m.cx, m.cy, tuple(m.dist))
@@ -177,6 +178,7 @@ class SimulatedCamera:
         return self._plan
 
     def _render_linear(self):
+        """Draw the scene, including motion blur and lens distortion if they are on."""
         r = self.sim.renderer
         m = self.model
         plan = self._render_plan()
@@ -189,7 +191,7 @@ class SimulatedCamera:
             img = r.render_linear(m, plan["width"], plan["height"], plan["K"], ssaa)
         else:
             T = float(mb.get("exposure_time_s", 0.012))
-            offs = (np.arange(n_sub) + 0.5) / n_sub * T - T / 2   # centred on the frame timestamp
+            offs = (np.arange(n_sub) + 0.5) / n_sub * T - T / 2  # spread evenly around the frame's time
             acc = None
             for dtau in offs:
                 self.sim.apply(dtau)
@@ -202,7 +204,7 @@ class SimulatedCamera:
         return img
 
     def _plan_valid(self, plan):
-        """Plan-space mask of pixels that land in the output image (all True without distortion)."""
+        """Which rendered pixels end up in the final image once lens distortion is applied. None means all of them."""
         if plan.get("valid") is None and plan["map1"] is not None:
             v = np.zeros((plan["height"], plan["width"]), np.uint8)
             xs = np.clip(np.rint(plan["map_x"]).astype(np.int32), 0, plan["width"] - 1)
@@ -212,7 +214,7 @@ class SimulatedCamera:
         return plan.get("valid")
 
     def _render_gt_maps(self):
-        """Semantic mask + depth (output geometry) and per-side rim visibility counts."""
+        """Mask image, depth image, and how many rim pixels are visible out of how many there would be with nothing in front."""
         r = self.sim.renderer
         m = self.model
         plan = self._render_plan()
@@ -279,28 +281,28 @@ class SimulatedCamera:
         t3 = time.perf_counter()
         self.timings = {"render_ms": (t1 - tic) * 1e3, "sensor_ms": (t2 - t1) * 1e3, "ground_truth_ms": (t3 - t2) * 1e3,
                         "total_ms": (t3 - tic) * 1e3}
-        self._grabbed = (img, gt, t_cap, self.frame_index, meta)
+        self._grabbed = (img, gt, t_cap, self.frame_index)
         self.frame_index += 1
         return True
 
     def retrieve(self):
         if self._grabbed is None:
             return False, None
-        img, gt, t, k, meta = self._grabbed
-        self.last_frame, self.last_ground_truth, self.last_timestamp, self.last_meta = img, gt, t, meta
+        img, gt, t, k = self._grabbed
+        self.last_frame, self.last_ground_truth, self.last_timestamp = img, gt, t
         self.sequence = k
         if self._recorder is not None:
             self._recorder.write(img, gt, self.color)
         return True, img
 
     def read(self):
-        """(ok, frame) like cv2.VideoCapture.read(). Ground truth: ``cam.ground_truth``."""
+        """Return (ok, frame) like cv2.VideoCapture.read(). The labels are then in cam.ground_truth."""
         if not self.grab():
             return False, None
         return self.retrieve()
 
     def frames(self, n: int | None = None):
-        """Generator of (frame, ground_truth) for live streaming loops."""
+        """Yield (frame, labels) until the camera is released or n frames have been read."""
         k = 0
         while self._opened and (n is None or k < n):
             ok, img = self.read()
@@ -309,6 +311,7 @@ class SimulatedCamera:
             yield img, self.last_ground_truth
             k += 1
 
+    # cv2.VideoCapture-style settings
     def get(self, prop):
         m = {
             cv2.CAP_PROP_FRAME_WIDTH: self.width, cv2.CAP_PROP_FRAME_HEIGHT: self.height, cv2.CAP_PROP_FPS: self.fps,
@@ -344,6 +347,7 @@ class SimulatedCamera:
             return False
         return True
 
+    # Overlays, recording and export
     def overlay(self, img=None, gt=None, **kw):
         img = self.last_frame if img is None else img
         gt = self.last_ground_truth if gt is None else gt
@@ -361,7 +365,7 @@ class SimulatedCamera:
             self._recorder = None
 
     def export_sequence(self, out_dir, n_frames: int, ext="png", masks=True, depth=False, overlay=False):
-        """Write n frames as an image sequence plus per-frame ground truth (JSON lines)."""
+        """Save n frames as images, with the labels in ground_truth.jsonl (one line per frame)."""
         out = resolve(out_dir)
         (out / "images").mkdir(parents=True, exist_ok=True)
         if masks:
@@ -395,7 +399,7 @@ class SimulatedCamera:
 
 
 class Recorder:
-    """MP4 video + JSON-lines ground truth recorder."""
+    """Records an MP4 video, with the labels in a .jsonl file next to it."""
 
     def __init__(self, path, W, H, fps, ground_truth=True, masks=False, camera_info=None):
         self.path = resolve(path)

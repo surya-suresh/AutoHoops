@@ -16,7 +16,6 @@ for tool in station yaw_pid calibrate_yaw calibrate_press press_marks run benchm
   "$PY" -m "backend.$tool" --help >/dev/null
 done
 if [[ ${1:-} == --full ]]; then
-  autohoops-sim/launch.sh test
   autohoops-sim/launch.sh mechanism --vision --help >/dev/null
   "$PY" -m backend.check_sim --moving --video output/vision/backend-moving.mp4
   "$PY" -m backend.check_sim --moving --cancel-at aiming

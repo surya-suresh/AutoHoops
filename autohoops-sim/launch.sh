@@ -1,18 +1,9 @@
 #!/usr/bin/env bash
-# run the AutoHoops simulator and its development tools.
-#   ./launch.sh                 interactive viewer (default)
-#   ./launch.sh viewer [args]   viewer; e.g. --quality high_fidelity --stream --overlay
-#   ./launch.sh mechanism       viewer with the printed servo mechanism fitted to the red launcher
-#   ./launch.sh webcam          OpenCV window fed by the simulated webcam (examples/opencv_loop.py)
-#   ./launch.sh server          headless shared-memory webcam server (read with examples/live_client.py)
-#   ./launch.sh dataset [args]  scripts/generate_dataset.py
-#   ./launch.sh evaluate [args] alias for check-vision
-#   ./launch.sh bench           benchmarks -> outputs/benchmarks
-#   ./launch.sh validate        check rendered masks against projected ground truth
-#   ./launch.sh assets          export the model as GLB files to assets/models
-#   ./launch.sh test            pytest
-#   ./launch.sh check-vision    compare fitted webcam tracks with simulator labels
-#   ./launch.sh check-shot      check scale, timing and mean force on the ball
+# Starts the simulator.
+#   ./launch.sh                3D viewer
+#   ./launch.sh mechanism      viewer with the servos on the red launcher
+#   ./launch.sh elbow          the same with the two-joint nose (X22T) on the cam
+# Options can follow, e.g. ./launch.sh viewer --overlay. Add --help to list them.
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 cd "$(dirname "$0")"
@@ -20,17 +11,8 @@ PY=.venv/bin/python
 [[ -x "$PY" ]] || { echo "run ./setup.sh first"; exit 1; }
 cmd="${1:-viewer}"; shift || true
 case "$cmd" in
-  viewer)   exec "$PY" -m app.viewer "$@" ;;
-  check-vision|evaluate) exec "$PY" -m scripts.check_rig_vision "$@" ;;
-  check-shot) exec "$PY" -m scripts.check_launch "$@" ;;
+  viewer)    exec "$PY" -m app.viewer "$@" ;;
   mechanism) exec "$PY" -m app.viewer --mechanism "$@" ;;
-  webcam)   exec "$PY" examples/opencv_loop.py "$@" ;;
-  server)   exec "$PY" scripts/webcam_server.py "$@" ;;
-  dataset)  exec "$PY" scripts/generate_dataset.py "$@" ;;
-
-  bench)    exec "$PY" scripts/benchmark.py "$@" ;;
-  validate) exec "$PY" scripts/validate_projection.py "$@" ;;
-  test)     exec "$PY" -m pytest -q tests "$@" ;;
-  assets)   exec "$PY" scripts/build_assets.py "$@" ;;
-  *) sed -n '2,14p' "$0"; exit 1 ;;
+  elbow)     exec "$PY" -m app.viewer --mechanism --preset 8 --nose X22T "$@" ;;
+  *) sed -n '2,6p' "$0"; exit 1 ;;
 esac

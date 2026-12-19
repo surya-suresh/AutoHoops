@@ -1,5 +1,6 @@
-"""Table, room, lights, clutter and occluders. Kept separate from the product so
-it can be changed or randomised on its own.
+"""Everything around the game: table, room, lights, clutter on the desk and objects that block the view.
+
+It is separate from the model of the game so it can be changed or randomised on its own.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from .product.builder import Part
 
 
 def kelvin_to_rgb(K: float) -> np.ndarray:
-    """Approximate blackbody colour (sRGB 0..1, normalised so max=1). T. Helland fit."""
+    """Approximate colour of a light with this temperature (Tanner Helland's formula), scaled so its largest channel is 1."""
     t = K / 100.0
     if t <= 66:
         r = 255
@@ -31,10 +32,10 @@ def srgb_to_linear(c):
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-# procedural surface textures
+# Textures for the table, walls and floor
 
 WOOD_PRESETS = {
-    "dark_wood": {"base": (52, 38, 32), "grain": (34, 24, 20), "contrast": 0.35, "roughness": 0.45},   # espresso desk (photos)
+    "dark_wood": {"base": (52, 38, 32), "grain": (34, 24, 20), "contrast": 0.35, "roughness": 0.45},   # matches the desk in our photos
     "walnut": {"base": (92, 62, 42), "grain": (60, 38, 26), "contrast": 0.4, "roughness": 0.5},
     "light_oak": {"base": (196, 160, 116), "grain": (160, 120, 80), "contrast": 0.35, "roughness": 0.55},
     "white_laminate": {"base": (226, 226, 222), "grain": (214, 214, 210), "contrast": 0.05, "roughness": 0.35},
@@ -49,7 +50,7 @@ def wood_texture(preset="dark_wood", px=(2048, 1024), seed=1, plank_count=0):
     W, H = px
     y = np.linspace(0, 1, H)[:, None]
     x = np.linspace(0, 1, W)[None, :]
-    # long grain along x, warped by low-frequency noise
+    # wood grain along x, bent slightly so the lines aren't perfectly straight
     warp = np.zeros((H, W))
     for f, a in ((1.3, 0.012), (3.1, 0.005), (7.7, 0.002)):
         ph = rng.uniform(0, 6.28, 2)
@@ -114,9 +115,9 @@ class LightSpec:
 class EnvironmentModel:
     parts: list[Part]
     lights: list[LightSpec]
-    textures: dict          # name -> PIL image
-    materials: dict         # name -> material spec dict
-    env_params: dict        # for the analytic environment map
+    textures: dict          # image for each texture name
+    materials: dict         # colour, roughness etc. for each material name
+    env_params: dict        # colours for the reflections (see renderer._build_env_map)
     cfg: dict
 
 
@@ -133,7 +134,7 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
     parts.append(Part("environment", None, np.eye(4), semantic="environment"))
     parts.append(Part("table", "environment", G.T(off[0], off[1], 0), semantic="table"))
     top = G.rounded_box(tl, td, tt, tb.get("corner_radius", 0.01), center=(0, 0, -tt / 2))
-    # map UVs for the top: planar from xy
+    # lay the wood texture flat over the table top
     top.uvs = np.stack([(top.positions[:, 0] + tl / 2) / tl, (top.positions[:, 1] + td / 2) / td], 1).astype(np.float32)
     parts.append(Part("table_top", "table", np.eye(4), top, "table_top", semantic="table"))
     leg_w = tb.get("leg_width", 0.05)
@@ -154,11 +155,11 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
                          "metalness": 0.0, "map": "table_top", "env_map_intensity": tb.get("reflectivity", 1.0)}
     mats["table_frame"] = {"color": tb.get("frame_color", "#2A2522"), "roughness": 0.5, "metalness": 0.0}
 
-    # room
+    # Room
     rm = cfg["room"]
     rx, ry = rm["size"]
     rh = rm["height"]
-    c = np.array(rm.get("center_offset", [0.0, 0.6]), float)  # room centre relative to table (table near a wall)
+    c = np.array(rm.get("center_offset", [0.0, 0.6]), float)  # room centre relative to the table
     zf = -th
     floor = G.planar_quad(rx, ry, (0, 0, rx / 1.5, ry / 1.5)).transformed(G.T(c[0], c[1], zf))
     parts.append(Part("floor", "environment", np.eye(4), floor, "floor", cast_shadow=False, semantic="environment"))
@@ -185,7 +186,7 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
     mats["wall"] = {"color": "#FFFFFF", "roughness": 0.9, "metalness": 0.0, "map": "wall"}
     mats["ceiling"] = {"color": "#F2F2F0", "roughness": 0.95, "metalness": 0.0}
     mats["baseboard"] = {"color": "#F4F4F2", "roughness": 0.5, "metalness": 0.0}
-    # window on the left wall (emissive panel) -> also drives env map highlight
+    # window on the left wall, drawn as a glowing panel
     win = rm.get("window", {"enabled": True})
     if win.get("enabled", True):
         ww, wh = win.get("size", [1.2, 1.2])
@@ -194,7 +195,7 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
         mats["window"] = {"color": "#000000", "roughness": 1.0, "metalness": 0.0, "emissive": win.get("color", "#DCE8F5"),
                           "emissive_intensity": win.get("emissive_intensity", 2.0), "unlit_color": True}
 
-    # ceiling light fixture (emissive panel)
+    # ceiling lamp, also a glowing panel
     lt = cfg["lighting"]
     cl = lt.get("ceiling", {})
     if cl.get("enabled", True):
@@ -202,12 +203,12 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
         parts.append(Part("ceiling_fixture", "environment", np.eye(4), fx, "fixture", cast_shadow=False, semantic="environment"))
         mats["fixture"] = {"color": "#000000", "roughness": 1.0, "metalness": 0.0, "emissive": "#FFFFFF", "emissive_intensity": 3.0}
 
-    # clutter
+    # Clutter
     cl_cfg = cfg.get("clutter", {})
     if cl_cfg.get("enabled", False):
         _add_clutter(parts, mats, cl_cfg, tb, rng)
 
-    # occluders
+    # Occluders
     for i, oc in enumerate(cfg.get("occluders", []) or []):
         if not oc.get("enabled", True):
             continue
@@ -221,7 +222,7 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
                           f"occluder_{i}", semantic="occluder"))
         mats[f"occluder_{i}"] = {"color": oc.get("color", "#C9A27E"), "roughness": oc.get("roughness", 0.7), "metalness": 0.0}
 
-    # lights
+    # Lights
     lights: list[LightSpec] = []
     def col(spec):
         return kelvin_to_rgb(spec.get("color_temperature_k", 4000)) * np.array(spec.get("tint", [1, 1, 1]), float)
@@ -250,12 +251,12 @@ def build_environment(cfg: dict, seed: int | None = None) -> EnvironmentModel:
 
 
 def _add_clutter(parts, mats, cc, tb, rng):
-    """A few ordinary desk objects placed away from the product's lanes."""
+    """Put a few ordinary desk objects on the table, clear of the game."""
     tl, td = tb["length"], tb["depth"]
     items = cc.get("items", ["book", "mug", "box", "laptop", "pencil_cup"])
     count = cc.get("count", 4)
     palette = ["#2E4A7D", "#9C2F2F", "#3E6B48", "#D9C9A3", "#5A5A5A", "#E0E0E0", "#A0522D"]
-    keepout_x, keepout_y = 0.42, 0.13  # product footprint margin
+    keepout_x, keepout_y = 0.42, 0.13  # area taken up by the game
     placed = []
     for i in range(count):
         kind = items[int(rng.integers(len(items)))]

@@ -1,8 +1,9 @@
-"""Hoop motion. The position s (metres) is each carriage's sideways offset in
-its own lane, computed directly from time, so it doesn't depend on frame rate.
+"""How the hoops slide from side to side.
 
-Modes: cam_strokes (default, matches the real toy), random_strokes,
-sinusoidal, triangle, constant_speed_bounce, keyframes, manual.
+The position is worked out directly from the time, so it is the same at any
+frame rate. cam_strokes is the default and follows the timing filmed on the
+real toy. The other modes are random_strokes, sinusoidal, triangle,
+constant_speed_bounce, keyframes and manual.
 """
 from __future__ import annotations
 
@@ -14,32 +15,29 @@ from .config import CONFIG_DIR, resolve
 
 
 def hoop_replay(clip):
-    """Motion overrides for a single pass through a measured recording."""
+    """Settings that play back one of the two filmed recordings (1032 or 1033) once."""
     return {"mode": "keyframes", "speed_scale": 1.0, "time_offset_s": 0.0,
             "keyframes": {"csv": f"configs/hoop/IMG_{clip}.csv", "loop": False, "smooth": True}}
 
 
 def _measured_cam():
-    """Convert the recorded right-home cycle to fractions of full travel."""
+    """The filmed cycle as a smooth curve from 0 (rest end) to 1 (far end)."""
     t, s = np.loadtxt(CONFIG_DIR / "hoop/cycle.csv", delimiter=",", skiprows=1).T
-    # the first sample is at rest. Include the preceding hold so the
-    # shape-preserving spline also starts at zero velocity on every wrap.
+    # Repeat the last point before the start, so the curve begins at rest every time round.
     frac = (s.max() - s) / np.ptp(s)
     return PchipInterpolator(np.r_[t[-2] - t[-1], t], np.r_[frac[-2], frac])
 
 
 def _ramp(x, edge):
-    """Monotone 0->1 profile over x in [0,1] with limited-jerk smoothed ends.
+    """Go from 0 to 1 as x goes from 0 to 1, speeding up at the start and slowing down at the end.
 
-    edge: fraction of the interval used for smooth acceleration at each end
-    (0 = constant velocity with instantaneous start/stop).
+    edge is the share of the move spent on each of those. With 0 the speed is constant.
     """
     x = np.clip(x, 0.0, 1.0)
     if edge <= 1e-6:
         return x
     e = min(edge, 0.5)
-    # constant-velocity middle segment with quadratic (accel-limited) blends
-    v = 1.0 / (1.0 - e)  # peak normalised velocity
+    v = 1.0 / (1.0 - e)  # speed in the middle of the move
     if x < e:
         return 0.5 * v / e * x * x
     if x > 1 - e:
@@ -50,7 +48,8 @@ def _ramp(x, edge):
 
 @dataclass
 class Stroke:
-    amplitude: float  # fraction of travel (0..1), measured from home
+    """One trip out from the rest end and back. The four times are in seconds."""
+    amplitude: float  # how far it goes, as a share of the full travel
     out: float
     hold: float
     back: float
@@ -70,7 +69,7 @@ class HoopMotion:
         self._cam = _measured_cam() if measured else None
         self.travel = float(cfg.get("travel_m", 0.065 if measured else 0.060))
         self.center = float(cfg.get("center_m", 0.0055 if measured else 0.0))
-        self.home_side = cfg.get("home_side", "right" if measured else "left")
+        self.home_side = cfg.get("home_side", "right" if measured else "left")  # rest end: the player's left (-y) or right (+y)
         self.speed_scale = float(cfg.get("speed_scale", 1.0))
         self.time_offset = float(cfg.get("time_offset_s", 0.0))
         self.edge = float(cfg.get("edge_smoothing", 0.12))
@@ -90,8 +89,8 @@ class HoopMotion:
             else:
                 self.keyframes = np.array(kf["points"], float)
             self.kf_loop = bool(kf.get("loop", True))
-            # smooth recorded velocities between samples without overshooting
-            # the measured positions. Keep linear interpolation for old files.
+            # With smooth on, join the points with a curve that never goes past them.
+            # Otherwise use straight lines.
             self._spline = PchipInterpolator(*self.keyframes.T) if kf.get("smooth") else None
         self._period = float(self._cam.x[-1]) if measured else sum(s.duration for s in self.strokes)
         self._rand_cache = {}
@@ -119,6 +118,7 @@ class HoopMotion:
             return 2 * self.travel / max(v, 1e-9)
         return self.tri.get("period_s", 2.4) / self.speed_scale
 
+    # Strokes
     def _stroke_pos(self, s: Stroke, tau):
         if tau < s.out:
             return s.amplitude * _ramp(tau / s.out, self.edge)
@@ -144,8 +144,9 @@ class HoopMotion:
         self._rand_cache[k] = st
         return st
 
+    # Position over time
     def position(self, t: float) -> float:
-        """Lateral carriage offset s(t) in metres (lane frame)."""
+        """Sideways offset of the hoop (m) at time t, positive to its player's right."""
         if self.mode == "manual" or not self.running:
             return self.manual_s
         t = (t + self.time_offset) * self.speed_scale
@@ -159,7 +160,6 @@ class HoopMotion:
                 tau -= s.duration
             return self.home_position()
         if self.mode == "random_strokes":
-            # strokes are laid out sequentially; mean duration bounds the search
             if t < 0:
                 return self.home_position()
             k, t0 = self._random_index(t)
@@ -184,7 +184,7 @@ class HoopMotion:
         raise ValueError(self.mode)
 
     def _random_index(self, t):
-        # cumulative start times computed incrementally with a coarse cache
+        """Number and start time of the stroke running at time t. Start times are kept once worked out."""
         if not hasattr(self, "_rand_starts"):
             self._rand_starts = [0.0]
         starts = self._rand_starts
@@ -199,7 +199,7 @@ class HoopMotion:
         pm, pp = self.position(t - h), self.position(t + h)
         v = (pp - pm) / (2 * h)
         a = (pp - 2 * p0 + pm) / (h * h)
-        # guard against the finite-difference spike exactly at a C1 discontinuity
+        # the speed can change abruptly between strokes, which would give a huge acceleration there
         a = float(np.clip(a, -50.0, 50.0))
         direction = int(np.sign(v)) if abs(v) > 1e-4 else 0
         return {"position_m": p0, "velocity_mps": v, "acceleration_mps2": a, "direction": direction}

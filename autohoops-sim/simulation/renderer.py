@@ -1,7 +1,8 @@
-"""Scene setup and offscreen rendering with pygfx on wgpu (Metal).
+"""Builds the 3D scene and draws it with pygfx.
 
-One SimRenderer holds the product, environment and lights, and renders the
-webcam image, the label passes (IDs and depth) and the viewer.
+SimRenderer holds the game, the room and the lights. The same scene is used for
+the webcam image, the viewer, and the label images that say which object and
+what distance each pixel shows.
 """
 from __future__ import annotations
 
@@ -13,17 +14,16 @@ from .product.builder import ProductModel, Part
 from .environment import EnvironmentModel, srgb_to_linear
 from .camera_model import CameraModel
 
-# globals
 _SHADOW_MAP_SIZE = [2048]
-try:  # float32 targets are used for exact ID / depth ground-truth passes
+try:  # the label images need 32-bit float render targets
     import pygfx.renderers.wgpu as _gw
     _gw.enable_wgpu_features("float32-blendable", "float32-filterable")
-except Exception as _e:  # pragma: no cover
+except Exception as _e:
     print("warning: could not enable float32 features:", _e)
 
 
 def set_shadow_map_size(n: int):
-    """pygfx hard-codes the shadow-map size (1024); patch it for quality levels."""
+    """pygfx always uses 1024-pixel shadow maps. Patch it so each quality level can choose its own size."""
     from pygfx.renderers.wgpu.engine import renderstate as rs
 
     _SHADOW_MAP_SIZE[0] = int(n)
@@ -39,7 +39,7 @@ def set_shadow_map_size(n: int):
         cls._ah_patched = True
 
 
-# semantic class ids used by the segmentation mask
+# The number each kind of object gets in the mask image.
 SEMANTIC_IDS = {
     "background": 0, "environment": 1, "table": 2, "product": 3, "side_net": 4,
     "launcher": 5, "ball": 6, "clutter": 7, "occluder": 8, "mechanism": 9,
@@ -50,7 +50,7 @@ SEMANTIC_IDS = {
 
 
 class KCamera(gfx.PerspectiveCamera):
-    """Perspective camera with an explicit (off-axis) projection matrix."""
+    """pygfx camera that takes its projection matrix directly, so it can match the webcam exactly."""
 
     def __init__(self):
         super().__init__(50, 16 / 9)
@@ -67,7 +67,7 @@ class KCamera(gfx.PerspectiveCamera):
 
 
 def camera_world_matrix(cam: CameraModel):
-    """pygfx (OpenGL-style: -z forward, +y up) world matrix of a CV camera."""
+    """Pose of a webcam for pygfx. OpenCV cameras have y down and z forward, pygfx has y up and z backward."""
     R = cam.R_wc
     M = np.eye(4)
     M[:3, 0] = R[:, 0]
@@ -79,7 +79,7 @@ def camera_world_matrix(cam: CameraModel):
 
 def _to_texture(img: Image.Image, srgb=True):
     a = np.asarray(img.convert("RGBA"))
-    a = np.ascontiguousarray(np.flipud(a))  # our UV convention: v up (OpenGL); pygfx samples row 0 at v=0
+    a = np.ascontiguousarray(np.flipud(a))  # the models count v from the bottom, pygfx from the top
     return gfx.Texture(a, dim=2, colorspace="srgb" if srgb else "physical", generate_mipmaps=True)
 
 
@@ -104,6 +104,7 @@ class SimRenderer:
         self._build_environment(env)
         self._id_materials = {}
 
+    # Textures and materials
     def _texture(self, key, path_or_img, srgb=True):
         if key not in self._textures:
             img = path_or_img if isinstance(path_or_img, Image.Image) else Image.open(path_or_img)
@@ -232,11 +233,12 @@ class SimRenderer:
             if isinstance(material, gfx.MeshStandardMaterial):
                 material.env_map = self._env_map
 
+    # Reflections
     def _build_env_map(self, size=128):
-        """Analytic indoor environment cube map (walls, ceiling panel, window, floor)."""
+        """Simple picture of the room (walls, floor, ceiling lamp, window) for shiny surfaces to reflect."""
         ep = self.env.env_params
         faces = []
-        # cube face directions (WebGPU/D3D convention): +X, -X, +Y, -Y, +Z, -Z, in a Y-up cube space.
+        # Faces in the order the GPU expects: +X, -X, +Y, -Y, +Z, -Z, with Y pointing up.
         a = (np.arange(size) + 0.5) / size * 2 - 1
         U, V = np.meshgrid(a, a)
         dirs = [
@@ -250,7 +252,7 @@ class SimRenderer:
         for (x, y, z) in dirs:
             d = np.stack([x, y, z], -1)
             d /= np.linalg.norm(d, axis=-1, keepdims=True)
-            # cube space (Y up) -> world (Z up): world = (x, -z, y)
+            # the simulator has Z up, so turn each direction to match
             wx, wy, wz = d[..., 0], -d[..., 2], d[..., 1]
             up = np.clip(wz, -1, 1)
             col = np.where(up[..., None] > 0.0, wall * (0.75 + 0.25 * up[..., None]), floor * (0.6 + 0.4 * (1 + up[..., None])))
@@ -267,6 +269,7 @@ class SimRenderer:
         data = np.stack(faces, 0)
         self._env_map = gfx.Texture(data, dim=2, size=(size, size, 6), generate_mipmaps=True, colorspace="physical")
 
+    # Moving parts
     def set_ball_position(self, position):
         ball = self.nodes["ball_00"]
         ball.visible = position is not None
@@ -288,25 +291,33 @@ class SimRenderer:
         self.nodes[name].local.matrix = self.product.part(name).matrix @ Ry(lever_rad)
 
     def set_launcher_state(self, side: str, st):
-        """Pose the lever and, where fitted, the servo mechanism (st: simulation.mechanism.LauncherState)."""
+        """Move the lever, and the servo parts if they are fitted, to the pose in st (a LauncherState)."""
         from .product.geometry import T, Ry
         self.set_launcher_pose(side, st.yaw_deg, np.radians(st.lever_deg))
-        if f"mech_cam_{side}" in self.nodes:    # cam and nose turn about -y (positive = past the release)
+        if f"mech_cam_{side}" in self.nodes:
             from .mechanism import shift
             m = self.product.mechanism
             nom = m["adjust"]["nominal"]
-            for g in ("static", "yaw"):          # adjuster positions: slots and spacers on the printed mount
+            # Shift the parts to where they sit in their adjustment slots.
+            for g in ("static", "yaw"):
                 for adj in {p["adjuster"] for p in m["parts"] if p["group"] == g}:
                     M = T(*(np.array(shift(adj, st.adjust, nom)) / 1000))
-                    if adj == "beamspacer" and nom["beam_spacer"]:     # spacers are drawn at the nominal thickness: stretch them
+                    if adj == "beamspacer" and nom["beam_spacer"]:
+                        # the model has one spacer thickness, so stretch it to the chosen one
                         k = max(st.adjust["beam_spacer"], 0.02) / nom["beam_spacer"]
                         h = m["adjust"]["bar_h_m"]
-                        M = M @ np.diag([1, 1, k, 1]); M[2, 3] = -h * (1 - k)
+                        M = M @ np.diag([1, 1, k, 1])
+                        M[2, 3] = -h * (1 - k)
                     self.nodes[f"mech_{g}_{adj}_{side}"].local.matrix = M
+            # The cam and nose turn about -y, so positive angles are past the release.
             self.nodes[f"mech_cam_{side}"].local.matrix = T(*m["shaft"]) @ Ry(-np.radians(st.cam_deg))
             self.nodes[f"mech_nose_{side}"].local.matrix = T(*m["pivot"]) @ Ry(-np.radians(st.fold_deg))
             for n in m["cam"]["noses"]:
                 self.nodes[f"mech_nose_{n}_{side}"].visible = n == st.nose
+            for n, e in m["cam"].get("elbow", {}).items():
+                if f"mech_nose_{n}_elbow_{side}" in self.nodes:
+                    self.nodes[f"mech_nose_{n}_elbow_{side}"].local.matrix = T(*e["axis_from_pivot"]) @ Ry(-np.radians(st.elbow_deg))
+                    self.nodes[f"mech_nose_{n}_elbow_{side}"].visible = n == st.nose
 
     def set_led_text(self, side: str, text: str):
         from .product.textures import led_display_texture
@@ -321,6 +332,7 @@ class SimRenderer:
         if name in self.nodes:
             self.nodes[name].visible = visible
 
+    # Rendering
     def _target(self, W, H, ssaa, precision):
         key = (W, H, ssaa, precision)
         if key not in self._targets:
@@ -337,7 +349,7 @@ class SimRenderer:
         kc.local.matrix = camera_world_matrix(cam)
 
     def render_linear(self, cam: CameraModel, W, H, K, ssaa=1):
-        """Linear-light HDR RGB (H, W, 3) float32 rendered with intrinsics K at W x H."""
+        """Draw the scene as the camera sees it, before any webcam effects. Returns linear RGB as float32."""
         _, r, kc = self._target(W, H, ssaa, "float16")
         self._configure_cam(kc, cam, W, H, K)
         r.render(self.scene, kc)
@@ -347,6 +359,7 @@ class SimRenderer:
             img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
         return img
 
+    # Label images
     def _id_color(self, obj_name):
         p = self.parts.get(obj_name)
         sem = p.semantic if p else "product"
@@ -363,7 +376,7 @@ class SimRenderer:
             from pygfx.renderers.wgpu.engine.effectpasses import EffectPass
 
             class IdDepthPass(EffectPass):
-                """Pack (id colour, raw depth) into one float32 target: one render, one readback."""
+                """Writes the object number and the depth into one image, so both come from a single render."""
                 USES_DEPTH = True
                 wgsl = """
                     @fragment
@@ -382,13 +395,16 @@ class SimRenderer:
 
     @staticmethod
     def _decode_ids(val):
-        # colours are linear in float32 targets; our ids were specified as sRGB -> invert
+        """Turn rendered colours back into object numbers. The numbers were drawn as sRGB greys and come back linear."""
         val = val.astype(np.float64)
         val = np.where(val <= 0.0031308, 12.92 * val, 1.055 * np.power(np.clip(val, 0, None), 1 / 2.4) - 0.055)
         return np.clip(np.rint(val * 255), 0, 255).astype(np.uint8)
 
     def _render_labels(self, renderer, camera, only):
-        """Render semantic labels and restore the scene even on GPU failure."""
+        """Draw every object in a flat colour that stands for its number, then put the materials back.
+
+        `only` limits it to some kinds of object. The others are hidden.
+        """
         swapped, hidden = [], []
         try:
             for name, obj in self.nodes.items():
@@ -414,7 +430,7 @@ class SimRenderer:
                 obj.visible = True
 
     def render_ids_depth(self, cam: CameraModel, W, H, K, only: set | None = None):
-        """Return semantic IDs and optical-axis depth in metres in one pass."""
+        """Object number and distance (m, along the camera axis) of every pixel. Empty background is at infinity."""
         _, r, kc = self._id_depth_target(W, H)
         self._configure_cam(kc, cam, W, H, K)
         snap = self._render_labels(r, kc, only)
@@ -426,7 +442,7 @@ class SimRenderer:
         return ids, z.astype(np.float32)
 
     def render_ids_roi(self, cam: CameraModel, K, roi, only: set | None = None):
-        """ID mask of the sub-window roi=(x0, y0, w, h) of an image with intrinsics K (pixel-exact crop)."""
+        """Object numbers for only the part roi=(x0, y0, w, h) of the image. Matches a crop of the full image."""
         x0, y0, w, h = map(int, roi)
         Wt, Ht = int(np.ceil(w / 32) * 32), int(np.ceil(h / 32) * 32)
         Kr = np.array(K, float).copy()
@@ -436,7 +452,7 @@ class SimRenderer:
         return ids[:h, :w]
 
     def render_ids(self, cam: CameraModel, W, H, K, only: set | None = None):
-        """Semantic-ID mask (H, W) uint8 (see SEMANTIC_IDS). Hard edges, no AA."""
+        """Object number of every pixel (see SEMANTIC_IDS), without smoothed edges."""
         _, r, kc = self._target(W, H, 1, "float32")
         r.ppaa = "none"
         self._configure_cam(kc, cam, W, H, K)
