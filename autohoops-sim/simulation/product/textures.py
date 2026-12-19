@@ -1,5 +1,6 @@
-"""Procedural textures for the printed graphics (court, apron, backboard, LED
-display, ball). They are deterministic and saved to assets/textures.
+"""Draws the printed parts of the game: court, logo panel, backboard, LED display and ball.
+
+The images are drawn again at every start and saved to assets/textures.
 """
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ def _hex(c):
 
 
 def _text_centered(img: Image.Image, text, center, width_px, color, font_cands, angle=0.0):
-    """Draw text scaled so its width equals width_px, centred, optionally rotated."""
+    """Draw text centred on a point and scaled to width_px."""
     size = 200
     f = _font(font_cands, size)
     bbox = f.getbbox(text)
@@ -51,16 +52,13 @@ def _text_centered(img: Image.Image, text, center, width_px, color, font_cands, 
     img.alpha_composite(layer, (int(center[0] - layer.width / 2), int(center[1] - layer.height / 2)))
 
 
-# court graphic (one lane). Image x = lateral (left->right as seen by the
-# player at the launcher), image y = from tower (top) to launcher (bottom).
+# One lane of the court, as the player sees it: the tower is at the top, the launcher at the bottom.
 
 def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint") -> Image.Image:
     rng = np.random.default_rng(seed)
     W, H = px_w, px_h
     base = np.zeros((H, W, 3), np.float32)
-    # plank palette sampled (by eye) from the real-unit photos (warm yellow/orange print)
-    # plank palette sampled (by eye) from the real-unit photos: warm yellow print with
-    # orange / light boards; boards run along the lane (image y)
+    # wooden boards along the lane, in colours matched by eye to photos of the real court
     pal = np.array([_hex(c) for c in ("#F4BC3A", "#F1B033", "#F6C750", "#EFA632", "#F3B946", "#E99B35", "#F7CD5A", "#EDA23C")], np.float32)
     plank_w = W / 22.0
     x = 0.0
@@ -77,7 +75,7 @@ def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint") -> Image.Image
             y += L
         base[:, int(x):int(x) + 1] *= 0.93
         x += plank_w
-    # fine printed grain lines along the boards
+    # fine grain along the boards
     g = rng.normal(0, 1, (H // 16, W)).astype(np.float32)
     g = np.array(Image.fromarray(g).resize((W, H), Image.BICUBIC))
     base *= (1 + 0.03 * g)[..., None]
@@ -89,7 +87,7 @@ def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint") -> Image.Image
     black = (25, 25, 25, 255)
     cx = W / 2
     lw = int(W * 0.012)
-    # key / paint: two thick grey bands from the tower to the free-throw line
+    # the key: two thick grey bands from the tower to the free-throw line
     key_w = W * 0.48
     band = W * 0.075
     ft_y = H * 0.55
@@ -98,11 +96,11 @@ def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint") -> Image.Image
         d.rectangle([x0, 0, x0 + band, ft_y], fill=grey, outline=dark, width=lw)
         # tick marks along the outside of the key
         for ty in (0.18, 0.30, 0.42):
-            tx = cx + sx * (key_w / 2 + W * 0.0)
+            tx = cx + sx * (key_w / 2)
             d.rectangle([min(tx, tx + sx * W * 0.06), H * ty - lw / 2, max(tx, tx + sx * W * 0.06), H * ty + lw / 2], fill=dark)
     # free-throw line
     d.rectangle([cx - key_w / 2, ft_y - lw, cx + key_w / 2, ft_y + lw], fill=dark)
-    # free-throw circle: solid half toward the player, dashed half inside the key
+    # free-throw circle, dashed inside the key
     r = W * 0.23
     bb = [cx - r, ft_y - r, cx + r, ft_y + r]
     d.arc(bb, 0, 180, fill=black, width=lw)
@@ -114,20 +112,18 @@ def court_texture(px_w=1024, px_h=1792, seed=7, logo="EastPoint") -> Image.Image
     d.arc([cx - r3, y3 - r3, cx + r3, y3 + r3], 15, 165, fill=black, width=lw)
     d.line([cx - r3 * np.cos(np.radians(15)) + 2, y3 + r3 * np.sin(np.radians(15)), cx - r3 * 0.97, 0], fill=black, width=lw)
     d.line([cx + r3 * np.cos(np.radians(15)) - 2, y3 + r3 * np.sin(np.radians(15)), cx + r3 * 0.97, 0], fill=black, width=lw)
-    # logo inside the circle (rotated as in the photos)
+    # logo inside the circle
     if logo:
         _text_centered(img, logo, (cx + W * 0.01, ft_y + r * 0.35), W * 0.34, (40, 40, 40, 255), SCRIPT_FONTS, angle=28)
-    # print is a matte laminate: slight blur to remove aliasing
+    # a slight blur smooths the edges
     return img.filter(ImageFilter.GaussianBlur(0.8)).convert("RGB")
 
 
-# backboard face
-
 def backboard_texture(outline_uv, px_w=880, px_h=980, logo="EastPoint", display_rect_uv=(0.23, 0.50, 0.77, 0.80)):
-    """White ABS board with red pinstripe, red display frame and script logo.
+    """White board with red lines, a red frame around the display, and the logo.
 
-    ``outline_uv``: (N,2) board outline in UV units (0..1, v up).
-    ``display_rect_uv``: (u0, v0, u1, v1) of the red frame around the LED window.
+    outline_uv is the outline of the board and display_rect_uv the rectangle of the
+    red frame (u0, v0, u1, v1). Both go from 0 to 1, with v pointing up.
     """
     W, H = px_w, px_h
     img = Image.new("RGBA", (W, H), (244, 244, 241, 255))
@@ -137,7 +133,7 @@ def backboard_texture(outline_uv, px_w=880, px_h=980, logo="EastPoint", display_
     def to_px(uv):
         return [(u * W, (1 - v) * H) for u, v in uv]
 
-    # inset pinstripe following the outline
+    # thin red line just inside the edge
     from shapely.geometry import Polygon
     poly = Polygon(outline_uv)
     inset = poly.buffer(-0.055, join_style=1)
@@ -147,21 +143,20 @@ def backboard_texture(outline_uv, px_w=880, px_h=980, logo="EastPoint", display_
     # red frame around display
     u0, v0, u1, v1 = display_rect_uv
     d.rectangle([u0 * W, (1 - v1) * H, u1 * W, (1 - v0) * H], outline=red, width=max(3, int(W * 0.012)))
-    # baseline pinstripe under the logo (as on the real board)
     if logo:
         _text_centered(img, logo, (0.50 * W, (1 - 0.36) * H), 0.60 * W, (20, 20, 20, 255), SCRIPT_FONTS)
         _text_centered(img, "®", (0.83 * W, (1 - 0.32) * H), 0.025 * W, (20, 20, 20, 255), SANS_FONTS)
     return img.filter(ImageFilter.GaussianBlur(0.6)).convert("RGB")
 
 
-SEG = {  # 7-segment map a,b,c,d,e,f,g
+SEG = {  # which of the seven segments light up for each digit
     "0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc", "5": "afgcd",
     "6": "afgcde", "7": "abc", "8": "abcdefg", "9": "abcdfg", " ": "", "-": "g",
 }
 
 
 def led_display_texture(text="00", px_w=320, px_h=240, on="#FF2A1C", off="#3A0806", bg="#140303"):
-    """Two-digit 7-segment LED module behind a dark red window."""
+    """Two-digit LED display behind a dark red window."""
     img = Image.new("RGB", (px_w, px_h), _hex(bg))
     d = ImageDraw.Draw(img)
     n = max(1, len(text))
@@ -176,7 +171,7 @@ def led_display_texture(text="00", px_w=320, px_h=240, on="#FF2A1C", off="#3A080
 
 def _seven_seg(d, x, y, w, h, lit, on, off):
     t = w * 0.17
-    sk = w * 0.12  # italic skew
+    sk = w * 0.12  # the digits lean slightly
     hh = h / 2
 
     def P(px, py):
@@ -195,15 +190,13 @@ def _seven_seg(d, x, y, w, h, lit, on, off):
         d.polygon(poly, fill=on if k in lit else off)
 
 
-# tower apron (sloped panel under the hoop) and misc
-
 def apron_texture(px_w=1024, px_h=640, logo="EastPoint", grille=True):
     img = Image.new("RGBA", (px_w, px_h), (22, 22, 23, 255))
     d = ImageDraw.Draw(img)
-    # recessed band (slightly lighter matte panel)
+    # slightly lighter panel
     d.rectangle([0, px_h * 0.18, px_w, px_h * 0.86], fill=(31, 31, 33, 255))
     if grille:
-        # speaker grille slots, lower left
+        # speaker slots
         for k in range(7):
             y = px_h * (0.60 + 0.035 * k)
             d.rounded_rectangle([px_w * 0.06, y, px_w * 0.19, y + px_h * 0.016], radius=4, fill=(8, 8, 8, 255))
@@ -213,7 +206,7 @@ def apron_texture(px_w=1024, px_h=640, logo="EastPoint", grille=True):
 
 
 def ball_texture(px=512, base="#EE7D1F", line="#141414", line_w=0.028):
-    """Equirectangular basketball texture (u = longitude, v = latitude)."""
+    """Basketball, unrolled like a world map."""
     H, W = px, px * 2
     u = (np.arange(W) + 0.5) / W
     v = (np.arange(H) + 0.5) / H
@@ -229,7 +222,7 @@ def ball_texture(px=512, base="#EE7D1F", line="#141414", line_w=0.028):
     m = np.clip(m * 2.0, 0, 1)
     b = np.array(_hex(base), np.float32)
     l = np.array(_hex(line), np.float32)
-    # subtle pebble noise
+    # slight roughness
     rng = np.random.default_rng(3)
     nz = 1 + 0.05 * rng.normal(0, 1, x.shape)
     img = (b[None, None] * nz[..., None]) * (1 - m[..., None]) + l[None, None] * m[..., None]
@@ -250,8 +243,8 @@ def save_all(out_dir: Path, product_cfg: dict, board_outline_uv, display_rect_uv
         "led_red_side.png": lambda: led_display_texture(g.get("display_text_red", "00")),
         "led_blue_side.png": lambda: led_display_texture(g.get("display_text_blue", "00")),
     }
-    # a viewer and a test process may render from the same checkout.
-    # publish only complete PNGs so readers never see a partially written file.
+    # Two copies of the simulator may run at once. Write each image to a temporary file
+    # and rename it when done, so the other copy never loads half an image.
     with TemporaryDirectory(dir=out_dir) as staging:
         for name, fn in jobs.items():
             tmp = Path(staging) / name

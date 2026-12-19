@@ -1,15 +1,15 @@
-# indoor tabletop environment. World frame: origin on the table top at the product
-# centre, +Z up (floor at z = -table.height), +X toward the red launcher.
+# The room and table around the game. The origin is on the table top under the centre of
+# the game, +Z is up and +X points to the red launcher. Lengths are in metres.
 seed: 0
 randomize_textures: false
 
 table:
-  length: 1.20            # along world X (the product's long axis)
-  depth: 0.60             # along world Y
+  length: 1.20            # along the game
+  depth: 0.60             # across the game
   height: 0.75            # table top above the floor
   top_thickness: 0.025
   corner_radius: 0.01
-  offset: [0.0, 0.0]      # table centre relative to the product centre (x, y)
+  offset: [0.0, 0.0]      # table centre relative to the game (x, y)
   material: dark_wood     # dark_wood | walnut | light_oak | white_laminate | black_laminate | grey_lab_bench
   roughness_scale: 1.0
   reflectivity: 1.0
@@ -34,7 +34,7 @@ room:
 lighting:
   env_intensity: 1.0
   ambient:  {intensity: 0.8, color_temperature_k: 5000}
-  ceiling:                 # overhead LED panel (shadow-casting spot)
+  ceiling:                 # ceiling lamp
     enabled: true
     position: [0.15, 0.25, 1.75]
     target: [0.0, 0.0, 0.0]
@@ -43,9 +43,9 @@ lighting:
     angle_deg: 90
     penumbra: 0.9
     cast_shadow: true
-  window:                  # daylight through the window (directional)
+  window:                  # daylight through the window
     enabled: true
-    azimuth_deg: 160       # direction *toward* the light from the scene, about +Z from +X
+    azimuth_deg: 160       # where the light comes from, counter-clockwise from +X
     elevation_deg: 38
     intensity: 2.0
     color_temperature_k: 6000

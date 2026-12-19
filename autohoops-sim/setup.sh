@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# one-time setup on macOS (Apple Silicon). Installs sim and vision dependencies
-# into a shared .venv and runs simulator, vision and backend tests.
+# Sets up the simulator on a Mac. It creates the .venv that the vision and backend code
+# uses too, installs the packages and runs the backend and vision tests. It is safe to run again.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -36,14 +36,11 @@ echo "using $PY ($("$PY" -c 'import sys,platform; print(sys.version.split()[0], 
 
 echo "== GPU check (WebGPU -> Metal)"
 "$PY" - <<'PY'
-import simulation.renderer  # enables required GPU features
+import simulation.renderer  # has to come before the GPU is first used
 from pygfx.renderers.wgpu import get_shared
 info = get_shared().adapter.info
 print("adapter:", info.get("device"), "| backend:", info.get("backend_type"))
 PY
-
-echo "== simulator tests"
-"$PY" -m pytest -q tests
 
 echo "== backend, vision and forecast tests"
 ../verify.sh

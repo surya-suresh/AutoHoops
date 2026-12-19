@@ -1,9 +1,10 @@
-"""Webcam image model, applied to the linear-light render in this order:
-chromatic aberration, vignetting, exposure, white balance, noise, tone curve,
-sharpening, 8-bit conversion and JPEG compression. (Lens distortion and motion
-blur are done in camera.py.)
+"""Makes a clean render look like a webcam picture.
 
-Noise for frame k depends only on the noise seed and k.
+The steps, in order: colour fringing, darker corners, exposure, white balance,
+noise, tone curve, sharpening and JPEG compression. Lens distortion and motion
+blur happen earlier, in camera.py.
+
+The noise depends only on the seed and the frame number, so a run can be repeated.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import cv2
 
 from .environment import kelvin_to_rgb
 
-N_STRIPES = 8      # fixed band layout for parallel processing (keeps noise deterministic)
+N_STRIPES = 8  # the image is processed in this many bands at once
 _POOL = None
 
 
@@ -25,14 +26,14 @@ def _pool():
     return _POOL
 
 
-_LUT_MAX = 4.0     # linear range covered by the tone LUT (HDR highlights roll off in filmic mode)
+_LUT_MAX = 4.0  # brightest value covered by the tone curve table
 _LUT_N = 16384
 
 
 def _tone_lut(mode: str) -> np.ndarray:
     x = np.linspace(0, _LUT_MAX, _LUT_N, dtype=np.float64)
     if mode == "filmic":
-        # apply a Hable/Uncharted2-style shoulder normalised so that white point W maps to 1
+        # John Hable's filmic curve, scaled so that W comes out as white
         A, B, C, D, E, F, W = 0.22, 0.30, 0.10, 0.20, 0.01, 0.30, 3.0
 
         def h(v):
@@ -46,14 +47,14 @@ def _tone_lut(mode: str) -> np.ndarray:
 
 
 def _srgb_oetf_fast(x):
-    """Exact piecewise sRGB OETF using OpenCV primitives (~10x faster than numpy).
+    """Linear light to sRGB, about 10 times faster than with numpy.
 
-    For x >= t the power branch lies below the linear branch's tangent line, and for
-    x < t, pow(max(x, t)) = lin(t) > lin(x). So min(lin(x), pow(max(x, t))) is exact.
+    sRGB is a straight line below t and a power curve above it. The right one is
+    always the smaller of the two, so this takes the minimum instead of branching.
     """
     t = 0.0031308
     shp = x.shape
-    x = x.reshape(shp[0], -1)  # single-channel view: OpenCV scalars then apply to every element
+    x = x.reshape(shp[0], -1)  # as one channel, because OpenCV would apply a plain number to the first channel only
     x = cv2.min(cv2.max(x, 0.0), 1.0)
     p = cv2.pow(cv2.max(x, t), 1 / 2.4)
     p = cv2.addWeighted(p, 1.055, p, 0.0, -0.055)
@@ -61,9 +62,11 @@ def _srgb_oetf_fast(x):
 
 
 def _jpeg_roundtrip(img, quality, bands=4):
-    """MJPEG-style compression artefacts. Encoded in horizontal bands whose edges fall on
-    16-pixel MCU rows, so 8x8 block artefacts are the same as for a whole-frame encode;
-    only chroma upsampling right at band edges can differ. The bands are encoded in parallel."""
+    """Compress and decompress the image to add JPEG artefacts.
+
+    For speed this is done in bands. JPEG works on 16-pixel blocks, so the bands are cut
+    between blocks and the result is almost the same as compressing the whole image.
+    """
     H = img.shape[0]
     mcu = H // 16
     if mcu < bands * 2:
@@ -89,6 +92,7 @@ class WebcamSensor:
         self._vig = None
         self.reset()
 
+    # State
     def reset(self):
         self.ae_gain = 1.0
         self.awb_gains = np.ones(3, np.float32)
@@ -110,7 +114,7 @@ class WebcamSensor:
             yy, xx = np.mgrid[0:self.height, 0:self.width].astype(np.float32)
             cx, cy = self.pp
             r2 = ((xx - cx) ** 2 + (yy - cy) ** 2) / ((self.width / 2) ** 2 + (self.height / 2) ** 2)
-            # smooth cos^4-like falloff reaching (1 - v) at the corners
+            # darkens smoothly from the centre, by v at the corners
             g = (1.0 - v * r2 * (0.6 + 0.4 * r2)).clip(0.05, 1.0).astype(np.float32)
             self._vig = (key, cv2.merge([g, g, g]))
         return self._vig[1]
@@ -128,13 +132,13 @@ class WebcamSensor:
         if mode == "off":
             return np.ones(3, np.float32)
         if mode == "fixed":
-            # same illuminant chromaticity model the renderer uses for light colours
+            # cancel the colour of a light with this temperature
             c = kelvin_to_rgb(float(wb.get("temperature_k", 4300)))
             g = (c[1] / c).astype(np.float32)
-            tint = float(wb.get("tint", 0.0))  # + = magenta (less green)
+            tint = float(wb.get("tint", 0.0))  # positive is more magenta
             g[1] *= (1.0 - 0.25 * tint)
             return g
-        # auto: gray-world on the (subsampled) image, temporally smoothed
+        # auto: assume the picture is grey on average, and adapt over several frames
         if img is not None:
             m = img[::8, ::8].reshape(-1, 3).mean(0) + 1e-6
             target = (m[1] / m).clip(0.4, 2.5).astype(np.float32)
@@ -147,7 +151,7 @@ class WebcamSensor:
         g = 2.0 ** ev
         if self.cfg.get("auto_exposure", False) and img is not None:
             h, w = img.shape[:2]
-            c = img[h // 6: h - h // 6: 4, w // 6: w - w // 6: 4]  # centre-weighted metering
+            c = img[h // 6: h - h // 6: 4, w // 6: w - w // 6: 4]  # measure the middle of the picture
             lum = float((c @ np.array([0.2126, 0.7152, 0.0722], np.float32)).mean()) + 1e-6
             desired = float(np.clip(self.cfg.get("auto_exposure_target", 0.18) / lum, 1 / 16, 16))
             a = 1.0 if self._first else float(self.cfg.get("auto_exposure_speed", 0.25))
@@ -156,7 +160,7 @@ class WebcamSensor:
         return g
 
     def process(self, lin: np.ndarray, frame_index: int, output="bgr"):
-        """lin: (H, W, 3) float32 linear RGB  ->  (uint8 image, metadata dict)."""
+        """Turn a linear RGB render into an 8-bit webcam image. Also returns the gains that were used."""
         cfg = self.cfg
         img = np.ascontiguousarray(lin, dtype=np.float32)
         H, W = img.shape[:2]
@@ -167,8 +171,8 @@ class WebcamSensor:
         if abs(ca) > 1e-3:
             cx, cy = self.pp
             rmax = np.hypot(W / 2, H / 2)
-            chans = list(cv2.split(img))  # new arrays: never modify the caller's image
-            for ch, sgn in ((0, 1.0), (2, -1.0)):  # red magnified, blue shrunk (typical lateral CA)
+            chans = list(cv2.split(img))  # copies, so the caller's image isn't changed
+            for ch, sgn in ((0, 1.0), (2, -1.0)):  # red slightly larger, blue slightly smaller
                 s = 1.0 + sgn * ca / rmax
                 M = np.array([[s, 0, (1 - s) * cx], [0, s, (1 - s) * cy]], np.float32)
                 chans[ch] = cv2.warpAffine(chans[ch], M, (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
@@ -188,9 +192,8 @@ class WebcamSensor:
         out = np.empty((H, W, 3), np.uint8)
 
         def stripe(i):
-            # pixel-wise stages on a horizontal band. OpenCV releases the GIL, so bands run in
-            # parallel. The noise seed depends on (seed, frame, band) and the band layout is fixed
-            # (N_STRIPES), so results do not depend on thread scheduling or core count.
+            # Each band has its own noise seed, so the result doesn't depend on which thread
+            # finishes first or how many cores there are.
             y0, y1 = H * i // N_STRIPES, H * (i + 1) // N_STRIPES
             x = img[y0:y1]
             if vig is not None:
@@ -200,7 +203,7 @@ class WebcamSensor:
                 cv2.setRNGSeed((base_seed + 104729 * i) & 0x7FFFFFFF)
                 n = np.empty_like(x)
                 cv2.randn(n, 0.0, 1.0)
-                # sigma^2 = shot * signal + read^2   (Poisson-Gaussian model in linear raw units)
+                # brighter pixels are noisier: variance = shot * brightness + read^2
                 var = cv2.max(x, 0.0)
                 var = cv2.addWeighted(var, shot, var, 0.0, read * read)
                 x = cv2.add(x, cv2.multiply(n, cv2.sqrt(var)))
@@ -217,7 +220,7 @@ class WebcamSensor:
         list(_pool().map(stripe, range(N_STRIPES)))
 
         sh = float(cfg.get("sharpening", 0.0))
-        if sh > 0:  # apply an ISP-style unsharp mask on the 8-bit image
+        if sh > 0:  # sharpen by subtracting a blurred copy
             blur = cv2.GaussianBlur(out, (0, 0), 1.0)
             out = cv2.addWeighted(out, 1 + sh, blur, -sh, 0)
 

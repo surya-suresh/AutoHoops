@@ -1,7 +1,7 @@
-# randomisation preset: baseline
-# the default scene with only small changes.
-# every value is either a fixed value or a [min, max] range sampled uniformly.
-# "prob" keys are Bernoulli probabilities. See simulation/randomization.py.
+# Randomisation preset: baseline
+# The default scene with only small changes.
+# [min, max] is a range to pick from at random. Names with "prob" are the chance, from
+# 0 to 1, that something is switched on.
 name: baseline
 lighting:
   ambient_scale: [0.95, 1.05]

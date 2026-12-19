@@ -1,23 +1,24 @@
-"""Share webcam frames between processes through shared memory.
+"""Passes webcam frames from the simulator to another program through shared memory.
 
-The viewer (with --stream) or scripts/webcam_server.py publishes frames;
-another process reads them:
+The viewer publishes the frames when it is started with --stream.
+Another program reads them with:
 
     cap = LiveCamera("autohoops_cam")
     ok, frame = cap.read()
-    gt = cap.ground_truth      # labels as JSON (no masks)
+    gt = cap.ground_truth      # labels, without the mask images
 
-Segment layout (little endian):
+Memory layout (little endian):
     0   magic "AHSM"           4   u32 version
     8   u64 sequence (odd while writing)
     16  u32 width, height, channels
     28  u32 label JSON length  32  f64 timestamp
     40  u64 frame index        48  u64 frame area capacity
-    56  u64 publisher closed (zero until clean shutdown)
+    56  u64 set to 1 when the publisher closes
     64  frame bytes, then the label JSON
 
-The reader checks the sequence number before and after copying, so it never
-returns a half-written frame.
+The publisher makes the sequence number odd while it is writing. The reader
+checks the number before and after copying, so it never returns a frame that
+was only half written.
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ DEFAULT_NAME = "autohoops_cam"
 
 
 def _untrack(shm):
-    # for Python < 3.13: stop the resource tracker from unlinking segments we only attached to
+    """Before Python 3.13, a reader that exits would delete the memory the publisher is still using. Prevent that."""
     try:
         from multiprocessing import resource_tracker
         resource_tracker.unregister(shm._name, "shared_memory")
@@ -71,7 +72,7 @@ class FramePublisher:
         gtb = json.dumps(gt).encode() if gt is not None else b""
         if len(gtb) > GT_CAP:
             gtb = b""
-        self.seq += 1  # odd: writing
+        self.seq += 1  # odd while writing
         struct.pack_into("<Q", self.buf, 8, self.seq)
         struct.pack_into("<IIII", self.buf, 16, w, h, c, len(gtb))
         struct.pack_into("<dQ", self.buf, 32, float(timestamp), int(frame_index))
@@ -79,7 +80,7 @@ class FramePublisher:
         dst[:] = np.ascontiguousarray(frame_bgr).reshape(-1)
         if gtb:
             self.buf[HDR + self.capacity: HDR + self.capacity + len(gtb)] = gtb
-        self.seq += 1  # even: consistent
+        self.seq += 1  # even again: the frame is complete
         struct.pack_into("<Q", self.buf, 8, self.seq)
 
     def close(self):
@@ -96,7 +97,7 @@ class FramePublisher:
 
 
 class LiveCamera:
-    """VideoCapture-like reader of a FramePublisher segment."""
+    """Reads the published frames. Used like cv2.VideoCapture."""
 
     def __init__(self, name: str = DEFAULT_NAME, timeout_s: float = 10.0):
         t0 = time.time()
@@ -106,8 +107,7 @@ class LiveCamera:
                 break
             except FileNotFoundError:
                 if time.time() - t0 > timeout_s:
-                    raise RuntimeError(f"no publisher '{name}' (start the viewer with streaming enabled, "
-                                       "or scripts/webcam_server.py)")
+                    raise RuntimeError(f"no webcam stream '{name}'; start ./launch.sh viewer --stream first")
                 time.sleep(0.1)
         _untrack(self.shm)
         if bytes(self.shm.buf[0:4]) != MAGIC:

@@ -1,16 +1,20 @@
-"""Motion of the two-servo launcher drive: yaw servo under the base, firing servo on the turntable.
+"""Motion of the servo launcher: one servo turns the launcher to aim, the other fires it.
 
-Quasi-static and rigid. The lever height comes from tables computed from the CAD nose and lever profiles
-for every nose (S12 / M15 / L18) and every firing-servo position (fx, fz) on a 1 mm grid; after the release
-the lever returns at once. The separate flight model uses the release event and yaw.
+The firing servo turns a cam with a nose on it. The nose pushes the finger tab of
+the lever down until it slips off the end, and the spring throws the lever back up.
+Then the servo turns back, and the nose folds to get past the tab.
 
-Cam angle: 0 is the nominal release, negative is before it. A shot presses from park (12 deg before first
-contact) to `overtravel` past the release, then turns back while the nose folds past the tab. A partial
-press can hold the lever during aiming or back out over the same profile while the ball stays seated.
+Cam angles are in degrees. The nose slips off close to 0, and negative angles are
+before that. The lever height comes from tables made from the CAD of each nose.
+Spring force and servo strength are not simulated. The flight of the ball is in shooting.py.
 
-Adjusters (mm) mirror the printed mount: fx / fy / fz move the firing servo (+x toward the player, +z up);
-yx / yy move the yaw servo inside its frame; beam_spacer sets the yaw servo height (more = lower).
-`shift()` is the same function as fabrication/cad/assembly.py:shift.
+To shoot sooner, the cam can press part of the way and wait there (preload). It can also
+back out again (unload), as long as the nose hasn't slipped off yet.
+
+The servo mounts can be adjusted on the printed parts, so they can be here too, in mm:
+  fx, fy, fz    move the firing servo (+x toward the player, +z up)
+  yx, yy        move the yaw servo inside its frame
+  beam_spacer   sets the height of the yaw servo (more is lower)
 """
 from __future__ import annotations
 
@@ -21,11 +25,13 @@ import numpy as np
 
 @dataclass
 class LauncherState:
+    """Current position of everything that moves on a launcher."""
     yaw_deg: float = 0.0
     cam_deg: float = 0.0
-    fold_deg: float = 0.0     # nose fold on the way back
-    drop_m: float = 0.0       # finger tab pressed down by
-    lever_deg: float = 0.0    # lever rotation, positive = pressed
+    fold_deg: float = 0.0     # how far the nose has folded
+    elbow_deg: float = 0.0    # fold of the second joint, on the two-joint nose
+    drop_m: float = 0.0       # how far the tab is pressed down
+    lever_deg: float = 0.0    # lever angle, positive is pressed
     phase: str = "parked"     # parked | preloading | preloaded | unloading | pressing | returning
     shots: int = 0
     nose: str = "M15"
@@ -33,16 +39,28 @@ class LauncherState:
 
 
 def shift(adj: str, a: dict, nominal: dict) -> tuple:
-    """translation (mm) of an adjuster group; the yaw servo stays on the yaw axis and the frame moves instead"""
+    """How far (mm) a group of parts moves for the adjuster settings a.
+
+    The yaw servo has to stay under the turning axis, so yx and yy move its frame the other way.
+    """
     a = {**nominal, **a}
     db = a["beam_spacer"] - nominal["beam_spacer"]
-    return dict(fixed=(0, 0, 0), gantry=(a["fx"], a["fy"], 0), railscrew=(a["fx"], 0, 0), cradle=(a["fx"], a["fy"], a["fz"]),
-                yawservo=(0, 0, -db), beam=(-a["yx"], 0, -db), beamspacer=(-a["yx"], 0, 0), stop=(-a["yx"], 0, 0),
-                frame=(-a["yx"], -a["yy"], 0))[adj]
+    return {
+        "fixed": (0, 0, 0),
+        "gantry": (a["fx"], a["fy"], 0),
+        "railscrew": (a["fx"], 0, 0),
+        "cradle": (a["fx"], a["fy"], a["fz"]),
+        "yawservo": (0, 0, -db),
+        "beam": (-a["yx"], 0, -db),
+        "beamspacer": (-a["yx"], 0, 0),
+        "stop": (-a["yx"], 0, 0),
+        "frame": (-a["yx"], -a["yy"], 0),
+    }[adj]
 
 
 class LauncherMechanism:
     def __init__(self, mech: dict, cfg: dict):
+        self.elbow_preview = 0.0  # fold of the second joint while parked, set by the viewer's slider
         self.mech = mech
         self.tables = mech["tables"]
         c = mech["cam"]
@@ -57,7 +75,7 @@ class LauncherMechanism:
         self.reset()
 
     def set_adjust(self, adjust: dict | None = None, nose: str | None = None):
-        """Move the servos on their slots (values clipped to the printed range) and/or swap the nose."""
+        """Move the servos in their slots, swap the nose, or both. Values are kept within the slots."""
         a = {**self.nominal, **(getattr(self, "adjust", None) or {}), **(adjust or {})}
         for k, (lo, hi) in self.ranges.items():
             a[k] = float(np.clip(a[k], lo, hi))
@@ -67,14 +85,20 @@ class LauncherMechanism:
                 raise ValueError(f"nose {nose!r} not in {self.mech['cam']['noses']}")
             self.nose = nose
         t = self.tables
-        i = int(np.argmin(np.abs(t["fx_mm"] - a["fx"])))      # the cam tables are on a 1 mm grid
+        i = int(np.argmin(np.abs(t["fx_mm"] - a["fx"])))  # the tables have one entry per mm
         j = int(np.argmin(np.abs(t["fz_mm"] - a["fz"])))
         self._th = t["theta_deg"]
         self._drop = t[f"{self.nose}_drop_mm"][i, j].astype(float) / 1000
         self._fold = t[f"{self.nose}_fold_deg"][i, j].astype(float)
+        k = f"{self.nose}_elbow_deg"
+        self._elbow = t[k][i, j].astype(float) if k in t else np.zeros_like(self._fold)
+        self.has_elbow = k in t
         contact, release, peak = (float(v) for v in t[f"{self.nose}_events"][i, j])
         self.contact, self.release, self.peak_m = contact, release, peak / 1000
-        self.usable = not (math.isnan(contact) or math.isnan(release)) and peak <= self.mech["cam"]["max_travel_mm"]
+        cam = self.mech["cam"]
+        # A setting that presses the lever too far counts as unusable. The X22 noses are allowed to go further.
+        limit = cam.get("max_travel_by_nose_mm", {}).get(self.nose, cam["max_travel_mm"])
+        self.usable = not (math.isnan(contact) or math.isnan(release)) and peak <= limit
         base = contact if not math.isnan(contact) else -55.0
         self.park = base - float(self.mech["cam"]["park_before_contact_deg"])
         self.end = (release if not math.isnan(release) else 0.0) + self.overtravel
@@ -91,7 +115,7 @@ class LauncherMechanism:
         self._update(False)
 
     def aim(self, yaw_deg: float) -> float:
-        """Set the yaw target; returns it after the software limit."""
+        """Turn toward this angle. Returns the angle after limiting it to the allowed range."""
         self.yaw_target = float(np.clip(yaw_deg, -self.yaw_limit, self.yaw_limit))
         return self.yaw_target
 
@@ -101,14 +125,14 @@ class LauncherMechanism:
 
     @property
     def release_delay_s(self):
-        """Remaining press time from this cam pose, or None if it cannot release."""
+        """Seconds until the nose slips off if the cam keeps pressing, or None if it won't."""
         if (not self.usable or self.state.phase in ("preloading", "unloading", "returning")
                 or self.state.cam_deg >= self.release):
             return None
         return (self.release - self.state.cam_deg) / self.rates["press"]
 
     def preload(self, depth: float) -> bool:
-        """Advance partway through the full stroke, stopping before the cam trips."""
+        """Press part of the way and wait there. depth is the share of the full stroke, between 0 and 1."""
         if not self.usable or self.state.phase != "parked" or not 0 < depth < 1:
             return False
         target = self.park + depth * (self.end - self.park)
@@ -119,7 +143,7 @@ class LauncherMechanism:
         return True
 
     def unload(self) -> bool:
-        """Back out before the trip. After separation the ball is already in flight."""
+        """Turn back without shooting. Returns False once the nose has slipped off, as the ball is then in the air."""
         st = self.state
         if st.phase not in ("preloading", "preloaded", "pressing") or st.cam_deg >= self.release:
             return False
@@ -127,14 +151,14 @@ class LauncherMechanism:
         return True
 
     def fire(self) -> bool:
-        """Start from park or complete a held preload. Ignore a press during motion."""
+        """Start a shot, or finish a preloaded one. Returns False if the cam is already moving."""
         if self.state.phase not in ("parked", "preloaded"):
             return False
         self.state.phase = "pressing"
         return True
 
     def pose(self, yaw=None, cam=None, returning=False):
-        """Place the servos directly (inspection and tests)."""
+        """Put the servos at these angles at once, without moving there."""
         if yaw is not None:
             self.state.yaw_deg = self.aim(yaw)
         if cam is not None:
@@ -154,21 +178,21 @@ class LauncherMechanism:
             st.shots += before < self.release <= st.cam_deg
             if st.cam_deg >= self.end:
                 st.phase = "returning"
-                # spend the remainder of a coarse step on the return stroke.
+                # use what is left of this time step to start turning back
                 dt = max(0, dt - (self.end - before) / self.rates["press"])
         if st.phase in ("returning", "unloading"):
             st.cam_deg = max(self.park, st.cam_deg - self.rates["return"] * dt)
             if st.cam_deg <= self.park:
                 st.phase = "parked"
-        # on a cancelled stroke, the nose still bears against the tab. Only
-        # a completed shot folds the nose under the tab during the return.
+        # The nose only folds after a shot. After a cancelled one it is still on top of the tab.
         self._update(st.phase == "returning")
 
     def _drop_at(self, cam):
-        """table lookup; across the release (a cliff in the table) the lever stays on the nose until the next sample"""
+        """How far the tab is pressed down at this cam angle, from the table."""
         i = int(np.clip(np.searchsorted(self._th, cam) - 1, 0, len(self._th) - 2))
         a, b = self._drop[i], self._drop[i + 1]
-        if b < a - 0.001:          # keep rising at the last slope until the release sample
+        if b < a - 0.001:
+            # The nose slips off between these two entries. Keep pressing at the same rate until then.
             if cam >= self._th[i + 1]:
                 return float(b)
             slope = (a - self._drop[i - 1]) / (self._th[i] - self._th[i - 1]) if i else 0.0
@@ -178,7 +202,8 @@ class LauncherMechanism:
     def _update(self, returning):
         st = self.state
         d = 0.0 if returning else self._drop_at(st.cam_deg)
-        st.drop_m = d + 5e-5 if d > 0 else 0.0      # drawn 0.05 mm clear of the nose, as in fabrication/cad/validate.py
+        st.drop_m = d + 5e-5 if d > 0 else 0.0  # leave a 0.05 mm gap to the nose
         st.fold_deg = float(np.interp(st.cam_deg, self._th, self._fold)) if returning else 0.0
+        st.elbow_deg = float(np.interp(st.cam_deg, self._th, self._elbow)) if returning else float(self.elbow_preview if self.has_elbow else 0.0)
         a = self.mech["arm"]
         st.lever_deg = math.degrees(math.atan2(a["tab_z"], a["tab_x"]) - math.asin((a["tab_z"] - st.drop_m) / a["tab_r"]))

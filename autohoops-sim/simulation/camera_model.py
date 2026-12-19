@@ -1,8 +1,11 @@
-"""Pinhole camera with Brown-Conrady distortion (OpenCV conventions).
+"""Camera geometry: where a 3D point lands in the image, including lens distortion.
 
-World: metres, +Z up, origin on the table at the tower centre, +X toward the red
-launcher. Camera: x right, y down, z forward. T_cam_world maps world points to
-camera coordinates. Pixels: the centre of the top-left pixel is (0, 0).
+It follows OpenCV, so K and the distortion coefficients can be used with cv2.
+
+World frame: metres, +Z up, origin on the table under the centre of the tower,
++X toward the red launcher. Camera frame: x right, y down, z forward.
+T_cam_world turns world points into camera points. The centre of the top-left
+pixel is (0, 0).
 """
 from __future__ import annotations
 
@@ -12,19 +15,18 @@ import cv2
 
 
 def _rot_from_ypr(yaw_deg, pitch_deg, roll_deg):
-    """World->camera rotation from yaw/pitch/roll of the optical axis.
+    """Camera rotation from the direction it points in.
 
-    yaw: angle of the optical axis about world +Z, measured from +X (CCW).
-    pitch: elevation of the optical axis above the horizontal (+ = look up).
-    roll: rotation about the optical axis; + rotates the camera clockwise as
-          seen from behind it (scene appears rotated counter-clockwise).
-    Returns R_wc (columns = camera x,y,z axes expressed in world).
+    yaw: direction seen from above, counter-clockwise from +X.
+    pitch: angle above the horizontal (positive looks up).
+    roll: turn about the viewing direction (positive is clockwise seen from behind the camera).
+    The columns of the result are the camera's x, y and z axes in the world frame.
     """
     y, p, r = np.radians([yaw_deg, pitch_deg, roll_deg])
     f = np.array([np.cos(p) * np.cos(y), np.cos(p) * np.sin(y), np.sin(p)])
     up = np.array([0, 0, 1.0])
     right = np.cross(f, up)
-    if np.linalg.norm(right) < 1e-9:  # looking straight up/down
+    if np.linalg.norm(right) < 1e-9:  # looking straight up or down
         right = np.array([np.sin(y), -np.cos(y), 0.0])
     right /= np.linalg.norm(right)
     down = np.cross(f, right)
@@ -54,11 +56,11 @@ class CameraModel:
     cx: float = 639.5
     cy: float = 359.5
     dist: np.ndarray = field(default_factory=lambda: np.zeros(5))
-    R_wc: np.ndarray = field(default_factory=lambda: np.eye(3))  # camera axes in world
+    R_wc: np.ndarray = field(default_factory=lambda: np.eye(3))  # camera axes in the world frame
     position: np.ndarray = field(default_factory=lambda: np.zeros(3))
     near: float = 0.02
     far: float = 20.0
-    pixel_size_um: float = 3.0  # physical pixel pitch (sensor model), used for mm reporting
+    pixel_size_um: float = 3.0  # only used to give lengths in mm
     fps: float = 30.0
 
     @classmethod
@@ -92,7 +94,7 @@ class CameraModel:
             cal = proj.get("calibration_resolution", [W, H])
             sx, sy = W / cal[0], H / cal[1]
             fx, fy = proj["fx"] * sx, proj["fy"] * sy
-            # scale principal point about pixel-corner origin (OpenCV centre convention)
+            # pixel centres are whole numbers, so shift by half a pixel before scaling
             cx = (proj["cx"] + 0.5) * sx - 0.5
             cy = (proj["cy"] + 0.5) * sy - 0.5
         else:
@@ -116,10 +118,10 @@ class CameraModel:
             self.position = np.array(pose["position"], float)
             self.R_wc = _rot_from_ypr(pose.get("yaw_deg", 180), pose.get("pitch_deg", 0), pose.get("roll_deg", 0))
         elif mode == "relative":
-            # target + horizontal distance along a bearing + height above table
+            # given as a distance and direction from the target, and a height above the table
             tgt = np.array(pose.get("target", [0, 0, 0.15]), float)
             d = pose.get("distance", 0.5)
-            az = np.radians(pose.get("bearing_deg", 0.0))  # 0 => camera on +X side (red player)
+            az = np.radians(pose.get("bearing_deg", 0.0))  # 0 puts the camera on the red player's side
             pos = tgt + np.array([d * np.cos(az), d * np.sin(az), 0.0])
             pos[1] += pose.get("lateral_offset", 0.0)
             pos[2] = pose.get("height_above_table", tgt[2])
@@ -139,6 +141,7 @@ class CameraModel:
     def ypr(self):
         return ypr_from_rotation(self.R_wc)
 
+    # Matrices and field of view
     @property
     def K(self):
         return np.array([[self.fx, 0, self.cx], [0, self.fy, self.cy], [0, 0, 1.0]])
@@ -162,7 +165,7 @@ class CameraModel:
         return bool(np.any(np.abs(self.dist) > 1e-9))
 
     def fov_deg(self):
-        """Pinhole FOVs (ignoring distortion) at the output resolution."""
+        """Horizontal, vertical and diagonal field of view in degrees, ignoring lens distortion."""
         h = np.degrees(np.arctan((self.cx + 0.5) / self.fx) + np.arctan((self.width - self.cx - 0.5) / self.fx))
         v = np.degrees(np.arctan((self.cy + 0.5) / self.fy) + np.arctan((self.height - self.cy - 0.5) / self.fy))
         dg = 2 * np.degrees(np.arctan(np.hypot(self.width / 2 / self.fx, self.height / 2 / self.fy)))
@@ -197,12 +200,13 @@ class CameraModel:
     def copy(self):
         return self.with_resolution(self.width, self.height)
 
+    # Projection
     def world_to_cam(self, Xw):
         Xw = np.atleast_2d(np.asarray(Xw, float))
         return (Xw - self.position) @ self.R_wc
 
     def project(self, Xw, distort=True):
-        """World points (N,3) -> pixel coords (N,2), plus camera-frame depth (N,)."""
+        """Pixel position of each world point, and its distance in front of the camera."""
         Xc = self.world_to_cam(Xw)
         z = Xc[:, 2]
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -223,11 +227,10 @@ class CameraModel:
         return xd, yd
 
     def undistort_pixels(self, uv, iters=20):
-        """Distorted pixel coords (N,2) -> ideal normalised coords (N,2).
+        """Remove lens distortion from pixel positions. Returns x/z and y/z in the camera frame.
 
-        Inverts ``_distort`` with Newton iterations (analytic 2x2 Jacobian), so it is
-        consistent with ``project`` to ~1e-10 (OpenCV's undistortPoints uses a
-        cruder fixed-point iteration).
+        There is no formula for this direction, so it solves _distort backwards with
+        Newton's method. That is more accurate than cv2.undistortPoints.
         """
         uv = np.asarray(uv, np.float64)
         xd = (uv[:, 0] - self.cx) / self.fx
@@ -240,7 +243,7 @@ class CameraModel:
         for _ in range(iters):
             r2 = x * x + y * y
             rad = 1 + k1 * r2 + k2 * r2 ** 2 + k3 * r2 ** 3
-            drad = k1 + 2 * k2 * r2 + 3 * k3 * r2 ** 2          # d rad / d r2
+            drad = k1 + 2 * k2 * r2 + 3 * k3 * r2 ** 2  # derivative of rad with respect to r2
             fx_ = x * rad + 2 * p1 * x * y + p2 * (r2 + 2 * x * x) - xd
             fy_ = y * rad + p1 * (r2 + 2 * y * y) + 2 * p2 * x * y - yd
             j11 = rad + x * drad * 2 * x + 2 * p1 * y + p2 * 6 * x
@@ -260,8 +263,9 @@ class CameraModel:
         np.seterr(**old_err)
         return np.stack([x, y], 1)
 
+    # Setting up the render
     def opengl_projection(self, W=None, H=None, K=None):
-        """Off-axis OpenGL/WebGPU projection (depth range 0..1) reproducing K exactly."""
+        """Projection matrix for the renderer that gives the same image as K."""
         W = W or self.width
         H = H or self.height
         if K is None:
@@ -269,7 +273,7 @@ class CameraModel:
         else:
             fx, fy, cx, cy = K[0, 0], K[1, 1], K[0, 2], K[1, 2]
         n, f = self.near, self.far
-        # image plane extents at the near plane (pixel-corner convention: edges at -0.5, W-0.5)
+        # the image runs from -0.5 to W - 0.5 because pixel centres are whole numbers
         left = -(cx + 0.5) / fx * n
         right = (W - 0.5 - cx) / fx * n
         top = (cy + 0.5) / fy * n
@@ -285,10 +289,10 @@ class CameraModel:
         return P
 
     def max_valid_radius(self):
-        """Largest undistorted radius r (normalised) for which the radial model stays monotonic.
+        """How far from the image centre the distortion formula can be trusted.
 
-        Strong barrel distortion (k1 << 0) folds back beyond some radius. Rays past it
-        cannot be imaged and are rendered black, as in the dark corners of a real wide lens.
+        With strong barrel distortion the formula folds back on itself past some radius.
+        Pixels beyond it are left black, like the dark corners of a real wide-angle lens.
         """
         k1, k2, p1, p2, k3 = (list(self.dist) + [0] * 5)[:5]
         r = np.linspace(0, 4.0, 4001)
@@ -297,19 +301,18 @@ class CameraModel:
         return float(r[bad[0]]) if len(bad) else 4.0
 
     def render_plan(self, margin=1.0, max_size=8192):
-        """Plan the ideal (undistorted) render and the remap to the final image.
+        """Work out how to draw an image with lens distortion.
 
-        Returns dict(width, height, K, map1, map2, map_x, map_y). map1 is None when the
-        render can be used directly (no distortion). Output pixels whose ray cannot be
-        imaged (beyond the monotonic range of a strong barrel model) map outside the
-        render and come out black.
+        The renderer can only draw undistorted images, so it draws a larger one that
+        cv2.remap then bends into shape. Returns the size and K of that larger image and
+        the maps for cv2.remap. map1 is None when there is no distortion to apply.
         """
         if not self.has_distortion:
             return {"width": self.width, "height": self.height, "K": self.K, "map1": None, "map2": None}
         u, v = np.meshgrid(np.arange(self.width, dtype=np.float64), np.arange(self.height, dtype=np.float64))
         uv = np.stack([u.ravel(), v.ravel()], 1)
         und = self.undistort_pixels(uv)
-        # validity: finite, inside the monotonic range, and re-distorts to the same pixel
+        # keep only pixels that the distortion formula maps back to where they started
         r_ok = self.max_valid_radius()
         valid = np.all(np.isfinite(und), 1) & (np.hypot(und[:, 0], und[:, 1]) < r_ok * 0.999)
         with np.errstate(invalid="ignore", over="ignore"):
@@ -320,7 +323,7 @@ class CameraModel:
         f = max(self.fx, self.fy) * margin
         half_w = max(abs(uvalid[:, 0].min()), abs(uvalid[:, 0].max())) * f + 2
         half_h = max(abs(uvalid[:, 1].min()), abs(uvalid[:, 1].max())) * f + 2
-        scale = min(1.0, (max_size / 2 - 1) / max(half_w, half_h))   # cap the render size
+        scale = min(1.0, (max_size / 2 - 1) / max(half_w, half_h))  # limit the size of the render
         f *= scale
         half_w *= scale
         half_h *= scale

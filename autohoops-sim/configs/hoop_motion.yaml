@@ -1,20 +1,20 @@
-# hoop motion. Positions are sideways offsets (m) along each lane's +y axis
+# How the hoops move. Positions are sideways offsets (m) along each lane's +y axis
 # (that player's right). By default both hoops make the same motion in their
 # own lanes, like the real toy.
 mode: cam_strokes          # cam_strokes | random_strokes | sinusoidal | triangle | constant_speed_bounce | keyframes | manual
 autostart: true
-# the 2.831 s cam profile in hoop/cycle.csv includes the brief right rebound.
-# an explicit list of {amplitude, out, hold, back, dwell} strokes overrides it.
-travel_m: 0.065            # full envelope, including rebound
-center_m: 0.0055           # midpoint of the -27 to +38 mm envelope
-home_side: right           # from the player's view
-initial_position_m: 0.034  # settled position before the long sweep
+# cam_strokes plays the 2.831 s cycle in hoop/cycle.csv, which was filmed on the real toy. To use
+# your own moves instead, add a strokes list of {amplitude, out, hold, back, dwell}, times in seconds.
+travel_m: 0.065            # from one end to the other
+center_m: 0.0055           # middle of the range, which is -27 to +38 mm
+home_side: right           # the end it rests at, seen by the player
+initial_position_m: 0.034  # where it starts
 speed_scale: 1.0           # 1.0 = measured speed; 2.0 = twice as fast
 time_offset_s: 0.0         # phase of the cycle at t = 0
-edge_smoothing: 0.12       # ramp smoothing for generated or custom strokes
-seed: 0                    # random_strokes RNG seed
+edge_smoothing: 0.12       # fraction of each move used to speed up and slow down (generated or custom strokes)
+seed: 0                    # for random_strokes
 coupling:
-  blue: mirror             # mirror (same lane-frame motion) | independent | static
+  blue: mirror             # mirror (same motion as red, seen by its own player) | independent | static
   blue_time_offset_s: 0.0
 sinusoidal: {period_s: 2.4, amplitude_m: null, phase_deg: -90}
 triangle: {period_s: 2.4}
@@ -25,6 +25,6 @@ random_strokes:
   back_speed_mps: 0.30
   hold_range: [0.03, 0.15]
   dwell_range: [0.10, 0.30]
-keyframes:                 # mode: keyframes -> csv with columns t_s,s_m  (or inline points)
+keyframes:                 # for mode keyframes: [time in s, position in m], or csv: <file> with those two columns
   points: [[0.0, -0.03], [1.0, 0.03], [2.0, -0.03]]
   loop: true

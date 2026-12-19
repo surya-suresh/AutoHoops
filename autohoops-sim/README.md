@@ -1,372 +1,166 @@
 # AutoHoops Sim
 
-A simulator of the EastPoint Movin' Hoops tabletop basketball game: two lanes,
-a center tower and hoops that slide side to side under motor drive. It renders
-the game on a table, simulates a USB webcam looking at it, and gives exact
-labels for every frame (where the rim is, how it's moving, what's visible), so
-we can build and test hoop detection and tracking without the real hardware.
+A simulator of the EastPoint Movin' Hoops tabletop basketball game. It draws the
+game on a table, moves the hoops like the real toy does, and simulates a USB
+webcam looking at it. Every webcam frame comes with exact labels, such as where
+the rim is and how fast it is moving. It also models our printed servo launcher
+and the flight of the ball, so the vision and robot code can be tried without
+the real hardware.
 
 ## Setup
 
-Requires macOS on Apple Silicon and Python 3.12 or 3.13. Run setup from
-`autohoops-sim/`.
+You need a Mac with Apple Silicon and Python 3.12 or 3.13.
 
 ```bash
 ./setup.sh
 ```
 
-This creates a shared environment at `autohoops-sim/.venv`, installs the
-simulator and vision dependencies with the simulator's OpenCV 5.1 pin, checks
-the GPU, and runs the simulator, vision and backend tests. Use this environment for the
-[vision pipeline](../vision_detection/README.md) too.
+This creates `autohoops-sim/.venv`, which the vision and backend code use too,
+installs the packages and runs the vision and backend tests.
 
 ## Running
 
 ```bash
-./launch.sh                 # interactive 3D viewer
-./launch.sh viewer --practice  # inspect a centered shot, L to launch
-./launch.sh check-shot         # report geometry, timing and estimated force
-./launch.sh viewer --vision # enable the tagged mechanism and ball tracking
-./launch.sh viewer --masks  # start tracking and open the two detector masks
-./launch.sh viewer --auto-shoot --masks  # time red-lane shots from the webcam
-./launch.sh viewer --stream # stream webcam frames to a separate vision process
-./launch.sh mechanism       # inspect the printed servo rig
-./launch.sh mechanism --vision  # track tag, yaw, cup, lever, rim and ball
-./launch.sh mechanism --practice --masks  # L to launch with the tracking preview
-./launch.sh check-vision    # compare five rendered shots to simulator measurements
-./launch.sh mechanism --practice  # launch with the rig and a stationary hoop
-./launch.sh check-shot --mechanism  # include the fitted cam delay
-./launch.sh webcam          # OpenCV window showing the simulated webcam
-./launch.sh server          # headless webcam streamed over shared memory
-./launch.sh dataset         # generate a labelled dataset
-./launch.sh evaluate        # alias for check-vision
-./launch.sh bench           # frame-rate benchmarks
-./launch.sh validate        # check rendered masks against projected labels
-./launch.sh test            # run the test suite
-./launch.sh assets          # export the model as GLB files
+./launch.sh                          # 3D viewer
+./launch.sh mechanism                # viewer with the servos on the red launcher
+./launch.sh elbow                    # the same, with the two-joint nose on the cam
+./launch.sh viewer --practice        # slow motion with the hoop standing still
+./launch.sh mechanism --vision       # track the markers, rim and ball in the webcam image
+./launch.sh mechanism --auto-shoot   # let the robot code aim and shoot
+./launch.sh mechanism --hoop-replay 1032   # move the hoop exactly as in one of our videos
+./launch.sh viewer --stream          # share the webcam with another program
 ```
 
-The vision flags enable the tagged mechanism automatically. In **Webcam preview**,
-use **Vision tracking** to see the tracks and **Vision masks** to inspect
-decoded marker polygons and the ball mask. With **GT overlay (G)**
-enabled, **GT masks** colors the simulator's labeled hoop regions. See the vision
-guide for [live tracking](../vision_detection/README.md#live-simulator-tracking)
-and [replaying a webcam recording](../vision_detection/README.md#replay-a-simulator-recording).
-
-### Inspecting a shot
-
-Run `./launch.sh viewer --practice` for the red lane at 0.35× speed. The rim starts
-centered and stationary. The removable side panels are hidden as in the measurement
-videos. Press **L** to launch and **7** for the flight view. Drag **manual position**
-to move the hoop. The panel displays both the 230 mm distance along the lane and
-the current horizontal distance from the swivel axis to the rim center. Turning
-the launcher moves the ball around the axis, leaving those distances unchanged.
-
-While loaded, change **Yaw**, **Release energy** and **Ball mass (g)**. The
-provisional 3 g value lives in [product.yaml](configs/product.yaml) under
-`balls.mass_g`. Editing that file persists across restarts. By default the speed
-stays fixed when you change mass and the force estimate updates. Select **Keep
-force fixed when changing mass** to see the trajectory change instead, within
-the slider limits. **Reference shot** restores zero yaw and 1× energy. The
-energy setting is a proxy for the unknown effect of extra flex after the stop.
-
-The following commands work without opening the viewer.
-
-```bash
-./launch.sh check-shot --plot outputs/launch_calibration/reference.png
-./launch.sh check-shot --offset-mm 27.5
-./launch.sh check-shot --mass-g 3 --force-n 0.835
-./launch.sh check-shot --energy 0.94 --yaw-deg 0 --tab-drop-mm 12.4
-./launch.sh check-shot --clip-median
-```
-
-The first command compares a centered reference to 30 flight estimates.
-The last uses the median velocity components inferred from the recording.
-See [measurements and assumptions](outputs/launch_calibration/README.md)
-for the dimensions, a video comparison and the limits of the force estimate.
-
-### Automatic shooting
-
-Run `./launch.sh viewer --auto-shoot` or enable **Auto shoot (red lane)**.
-Keep **live preview** enabled at 1280×720. The robot station waits for a
-confirmed ball, preloads, aims at the predicted rim position and checks
-alignment before firing. Space pauses the simulation.
-
-Both modes check the moving rim band and a box around the backboard at
-intervals of at most 0.5 ms during flight. A clean pass requires the entire
-ball to clear the band. A contact ends the attempt. After a clean pass the
-simulation guides the ball toward the net outlet and reloads automatically.
-Bounces, spin, air drag and net deformation are unmodeled. Without the rig, only illustrative manual shots are available.
-With the rig, both modes wait until the simulated cam releases the lever.
+Add `--help` to see all options, such as `--quality high_fidelity` or `--overlay`.
+`--vision` and `--auto-shoot` use the code in `../vision_detection` and `../backend`.
 
 ### Viewer controls
 
 | Input | Action |
 |---|---|
-| Left drag / right drag / scroll | Orbit / pan / zoom |
-| W A S D, Q E (Shift = faster) | Fly the view camera |
-| 1–9, R, V | Preset views, reset view, jump to the webcam's viewpoint |
-| L | Press and launch in manual mode |
-| Space, `.` | Pause/resume, single step |
-| F, G, H | Toggle webcam frustum, label overlay, GUI |
+| Left drag, right drag, scroll | Orbit, pan, zoom |
+| W A S D, Q E (Shift = faster) | Fly around |
+| 1–9, R, V | Preset views, reset the view, see what the webcam sees |
+| L | Shoot (in practice mode or with the servos) |
+| Space, `.` | Pause or resume, advance one step |
+| F, G, H | Show or hide the webcam frustum, the labels, the side panel |
 
-The side panel controls hoop motion, the webcam (resolution, field of view,
-distortion, pose, sensor settings), lighting and environment randomisation,
-recording and streaming. Useful flags: `--quality high_fidelity`, `--stream`,
-`--overlay`, `--camera <yaml>`.
+The side panel has the settings for hoop motion, shooting, the webcam, lighting,
+randomisation, recording and streaming.
 
 ## Using the simulated webcam
 
-`SimulatedCamera` follows the `cv2.VideoCapture` interface, so code written
-against it should work with a real webcam by swapping in `cv2.VideoCapture(0)`.
+`SimulatedCamera` is used like `cv2.VideoCapture`, so the same code can later
+run with a real webcam.
 
 ```python
 from simulation.camera import SimulatedCamera
 
 cam = SimulatedCamera(config="configs/camera.yaml")
-ok, frame = cam.read()                  # BGR uint8 image, like VideoCapture.read()
+ok, frame = cam.read()                  # BGR image, like VideoCapture.read()
 gt = cam.ground_truth                   # labels for that frame
-u, v = gt["hoop"]["rim_center_image"]   # projected rim center in pixels
-K, dist = cam.K, cam.dist_coeffs
+u, v = gt["hoop"]["rim_center_image"]   # rim centre in pixels
+K, dist = cam.K, cam.dist_coeffs        # camera matrix and lens distortion
 cam.release()
 ```
 
-- **Modes**:
-  - `deterministic` (default): frame *k* is taken at *t = k / fps*, and the same seed gives identical output.
-  - `realtime`: paced by the wall clock, and drops frames if you fall behind.
-  - `external`: another component drives the clock.
-- **Settings**: `cam.get` / `cam.set` accept the usual `cv2.CAP_PROP_*` values. `cam.configure({...})` takes any part of `camera.yaml`. `set_pose`, `set_resolution` and `reset(seed=...)` are shortcuts.
-- **Output**: `start_recording(path)` writes an MP4 plus a `.jsonl` of labels. `export_sequence(dir, n)` writes frames, masks, depth and labels.
-- **Another process**: run `./launch.sh server`, then read from it:
+The `mode` argument sets how time passes:
 
-  ```python
-  from simulation.live import LiveCamera
-  cap = LiveCamera()
-  ok, frame = cap.read()
-  ```
+- `deterministic` (default): frames are exactly 1 / fps apart, and the same seed gives the same images.
+- `realtime`: runs in real time and drops frames if your code is too slow.
+- `external`: your own code advances the simulation.
 
-The image goes through a simple webcam model: lens distortion, vignetting,
-exposure, white balance, noise, tone curve, sharpening, JPEG compression and
-optional motion blur (`simulation/sensor.py`).
+`cam.configure({...})` changes any setting from `camera.yaml`.
+`cam.start_recording(path)` records a video with labels, and
+`cam.export_sequence(folder, n)` saves separate images.
 
-## Ground truth
+To read the webcam from another program, start `./launch.sh viewer --stream` and then:
 
-Each frame's labels are kept separate from the image. Per hoop they include:
+```python
+from simulation.live import LiveCamera
 
-- **Rim position and shape**: rim center in world, camera and image coordinates; rim normal and diameters; projected rim outline and ellipse.
-- **Keypoints**: 13 keypoints with visibility.
-- **Boxes**: visible and amodal bounding boxes. Note that the projected rim center is not the same point as the bbox center.
-- **Masks and occlusion**: semantic mask, depth map, occlusion fraction and a visibility state.
-- **Motion**: velocity and acceleration in world, camera and image space.
-- **Camera and time**: camera intrinsics, distortion and extrinsics, plus timestamps.
-
-`simulation.ground_truth.draw_overlay(img, gt)` draws the labels on a frame.
-
-**Coordinates:**
-- **World frame**: metres, +Z up, origin on the table top at the center of the tower, +X toward the red launcher.
-- **Camera frame**: OpenCV convention (x right, y down, z forward).
-- **Pixels**: the center of the top-left pixel is (0, 0).
-
-## Configuration
-
-All settings are YAML files in `configs/`:
-
-| File | Contents |
-|---|---|
-| `product.yaml` | Product dimensions, colours and materials. The 3D model is built from this at start-up. |
-| `environment.yaml` | Table, room, lighting, clutter, occluders |
-| `camera.yaml` | Webcam resolution, fps, lens, distortion, pose, sensor model |
-| `hoop_motion.yaml` | Hoop motion mode and parameters |
-| `render.yaml` | Quality levels (`interactive`, `high_fidelity`) |
-| `presets/*.yaml` | Randomisation ranges: `baseline`, `realistic`, `stress` |
-
-## Hoop motion
-
-The default `cam_strokes` loop starts on the red player's right at +34 mm.
-It sweeps left to −27 mm, snaps back past its resting point to +38 mm,
-settles, then makes a shorter sweep to +3 mm and back. The pair takes
-**2.831 seconds** at speed scale 1. The blue side mirrors this motion in
-its own lane frame. Only the red side was measured.
-
-For a frame-by-frame comparison, play one recording's measured lateral
-offsets from its original starting phase. The last sample holds until **Reset**.
-
-```sh
-./launch.sh mechanism --vision --preset 2 --hoop-replay 1032
-./launch.sh mechanism --vision --preset 2 --hoop-replay 1033
+cap = LiveCamera()
+ok, frame = cap.read()
 ```
 
-The [motion data](configs/hoop/) contains only timestamps and lateral
-positions in metres. For each 30 fps frame, the white backboard and display
-were located relative to the fixed EastPoint lettering, correcting for camera
-roll using the tower top and for scale using the modeled 84 mm board width.
-The side net obscured the board edge in frames 121, 122 and 376 of IMG_1033
-(zero-based), so those use the display center. These are video estimates.
+## Labels
 
-`cycle.csv` fits the 16 long returns across both clips with a single
-shape-preserving cubic curve. The time offsets below align the two different
-recording starts to the repeating curve. No per-cycle timing correction is
-applied. The motor varies slightly, so the largest differences occur during
-the fast return. Use the replays for the individual cycles.
+For each hoop, the labels contain:
 
-| Clip | Frames | Loop time offset | Mean absolute error | 95th percentile | Maximum |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| IMG_1032 | 550 | −0.544 s | 0.99 mm | 3.14 mm | 15.03 mm |
-| IMG_1033 | 877 | +0.085 s | 1.01 mm | 3.17 mm | 11.69 mm |
+- the rim centre in the world, in the camera frame and in the image
+- the outline of the rim and 13 keypoints
+- boxes around the rim, net and backboard, both for the whole object and for the part that can be seen
+- how much of the rim is hidden
+- the speed and acceleration of the hoop
 
-Run `./launch.sh test -k motion` to check all samples. In
-`configs/hoop_motion.yaml`, `travel_m` controls the full envelope including
-rebound. Supplying an explicit `strokes` list selects the original ramp
-model. Other modes include `random_strokes`, `sinusoidal`, `triangle`,
-`constant_speed_bounce`, `keyframes` and `manual`. Motion uses elapsed
-simulation time and is independent of the viewer frame rate.
+Each frame also has the camera matrix and pose, the time, a mask image that says
+which object each pixel shows, and a depth image.
+`simulation.ground_truth.draw_overlay(frame, gt)` draws the labels on a frame.
 
-## Servo launcher drive
+Because of perspective, the rim centre is usually not the centre of its box.
 
-Run `./launch.sh mechanism --practice` for a stationary red hoop, or
-`./launch.sh mechanism` for the moving hoop. Press **L** for one shot.
-Use **2** for the front, **7** for flight, **8** for the drive and **9**
-for a close side view. **H** hides the interface. The servo panel lets
-you inspect the cam, nose and mount. Disable **Manual shots** to cycle
-the mechanism by itself. The rig is optional, so `./launch.sh viewer --practice`
-still gives the hand-pressed reference without risers.
+**Coordinates**
 
-| Model quantity | Hand-pressed reference | Fitted red rig |
-|---|---:|---:|
-| Swivel to rim along lane | 230 mm | 230 mm |
-| Rim above table | 170 mm | 215 mm |
-| Ball center at release above table | 64.7 mm | 106.3 mm |
-| Release to descending rim height | 361.9 ms | 359.6 ms |
-| Estimated mean force on a 3 g ball | 0.835 N | 0.937 N |
+- World: metres, with the origin on the table under the centre of the tower, +Z up and +X toward the red launcher.
+- Camera: x right, y down, z forward, as in OpenCV.
+- Image: the centre of the top-left pixel is (0, 0).
 
-The fitted assembly lifts the game by 45 mm. The measured court, tower,
-rim and swivel positions are shared. The fitted deck, pod, lever and tab
-heights come from the CAD export in `assets/mechanism/mechanism.json` so
-the surfaces match the cam tables. This puts the ball center about 3.4 mm
-lower relative to the rim than in the hand-pressed reference. The default
-S12 cam travels from −59° to release at −7° at 150°/s. The resulting
-346.7 ms delay plus 359.6 ms in flight gives **706.2 ms from command
-to rim height** from rest. The [backend](../backend/README.md) can pause
-the cam at 60% of the 400 ms stroke and aim with the ball still seated.
-From there the simulated final press takes 106.7 ms to release, giving a
-466 ms prediction horizon. Cancelling before the final press reverses
-the cam from its current position. The yaw at separation sets the flight direction.
+## Settings
 
-The same release velocity is assumed for both configurations. The fitted
-force estimate uses the modeled 11.0 mm tab travel and 7.87 mm ball path.
-The cam tables describe rigid motion. They cannot establish how flex or
-servo torque changes velocity. Neither timing nor force has been measured
-on the physical rig.
+| File in `configs/` | Contents |
+|---|---|
+| `product.yaml` | Dimensions and colours of the game, and the servo launcher |
+| `environment.yaml` | Table, room and lighting |
+| `camera.yaml` | Webcam resolution, lens, position and image quality |
+| `hoop_motion.yaml` | How the hoops move |
+| `render.yaml` | Rendering quality |
+| `presets/*.yaml` | How much the scene may vary when it is randomised |
+
+The default hoop motion follows a 2.831 s cycle filmed on the real toy
+(`configs/hoop/cycle.csv`). `IMG_1032.csv` and `IMG_1033.csv` are the hoop positions
+in the two videos it was made from.
+
+## Servo launcher
+
+With `./launch.sh mechanism`, or `mechanism.enabled` in `product.yaml`, the red
+launcher gets our printed parts and two servos. One servo turns the launcher to
+aim. The other turns a cam that presses the lever down until it slips off and
+shoots. This is off by default because the parts raise the game by 45 mm, which
+changes every camera view and label.
 
 ```python
 from simulation.sim import Simulation
 
-sim = Simulation(with_renderer=False, overrides={"product": {"mechanism": {"enabled": True}}})
-sim.set_manual_position(0)
-sim.set_shooting(True)
-sim.shot.release(sim.t)
-sim.step(1)
-print(sim.shot.last_result, sim.launchers["red"].state.shots)
+sim = Simulation(overrides={"product": {"mechanism": {"enabled": True}}})
+sim.set_shooting(True)            # put a ball in the cup
+launcher = sim.launchers["red"]
+launcher.aim(5)                   # degrees, limited to +-30
+sim.step(0.5)                     # give it time to turn
+launcher.fire()
+sim.step(1.5)
+print(sim.shot.last_result)       # "make" or "miss"
 ```
 
-The printed mount settings in `configs/product.yaml` select fitted sides,
-nose, servo rates, slot positions and spacer thickness. The cam tables
-sample the horizontal and vertical slots on a 1 mm grid. Settings with
-excess travel or no release block a simulated ball launch. Run
-`.venv/bin/python scripts/check_mechanism.py` to check the configured
-setup, CAD nominal pose, nose variants and slot extremes. The script
-reports unusable settings separately from interference in usable ones.
+`launcher.preload(0.6)` presses the lever part of the way and waits, so that the shot
+leaves sooner after `fire()`. `launcher.set_adjust({"fz": -2}, nose="M15")` moves the
+servos in their slots and swaps the nose of the cam, as on the printed parts. The
+positions are explained in `simulation/mechanism.py`.
 
-### Three-marker rig and webcam placement
+The ball always leaves the cup at the speed set in `product.yaml`, which came from
+videos of the real game. It flies without air drag, spin or bounces. How the spring
+and servos behave under load is not simulated.
 
-Run `./launch.sh mechanism --vision` for the red rig. All three
-[printable tags](../vision_detection/printables/rig-markers.pdf) use DICT_4X4_50. ID 6 sits
-at the center of the inclined court with its printed top facing the player's
-left. ID 2 slides upright with the backboard over the score display. Each
-has a 40 mm black square and an 8 mm white margin. ID 7 turns with the
-launcher deck and has a 36 mm black square and a 9 mm white margin.
-The court and backboard mounts are configured in
-`configs/product.yaml` under `mechanism.reference_markers`. The deck uses
-the exported CAD pose in `assets/mechanism/mechanism.json`.
-Use the [two-tag check](../vision_detection/RIG.md#check-the-court-and-backboard)
-to test a rendered recording. Recordings of the previous ID 9/8 layout
-need the matching older profile.
+Three ArUco markers (`DICT_4X4_50`) let a webcam measure the game: id 6 on the court,
+id 2 on the backboard and id 7 on the launcher. See the
+[camera and marker guide](../vision_detection/RIG.md).
 
-The semantic labels are `aruco_marker` (30), `aruco_quiet` (31),
-`aruco_board` (32) and `aruco_court` (33). When enabled, the renderer's
-ground truth includes `markers` keyed by node with world and camera
-transforms and projected black corners, including occluded corners.
-The vision pipeline sees only the rendered image and timestamp.
-
-The elevated `mechanism_pose` in `configs/camera.yaml` keeps the cup visible
-throughout the ±30° sweep. [config_sim.json](../vision_detection/config_sim.json)
-holds its lens calibration, regions of interest and an optional launcher-only
-zero. The inspection camera can move freely. See the
-[webcam guide](../vision_detection/RIG.md) for physical calibration and
-the base, launcher and rim transforms.
-
-The viewer shows measured tag coordinates in camera space, signed yaw,
-occupancy, lever phase and rim motion. A cyan cross marks the cup.
-Press **L** for one cycle or use `./launch.sh mechanism --auto-shoot` to
-run the robot station with a virtual Pico. It holds yaw while waiting for
-the ball, preloads GP1, follows the predicted aim with GP0, and fires after
-alignment. The station uses the configured command-to-rim horizon.
-
-Run `./launch.sh check-vision --video /tmp/rig.mp4 --log /tmp/rig.json --states /tmp/rig.jsonl`
-to measure five cycles from −30° to +30° with moving hoops. The check feeds
-only images and timestamps to vision, then scores the results against the
-simulated positions, lever motion, release times and ball flight. An observed
-release is the first frame of lever return. The ball can coast briefly. Missing hoop tags clear the rim measurement. The optional `--states` file
-contains only vision observations for the [backend](../backend/README.md).
-For a closed-loop test, run `autohoops-sim/.venv/bin/python -B -m backend.check_sim --moving`
-from the repository root.
-
-| Script | What it does | Output |
-|---|---|---|
-| `scripts/camera_study.py` | study, marker size/tilt comparison, annotated views | `outputs/camera_study/` |
-| `scripts/camera_overview.py` | where the camera sits | `outputs/camera_study/placement_overview.png` |
-| `scripts/marker_yaw_check.py` | compares three marker-based yaw estimates with ground truth | `outputs/marker_yaw/` |
-| `scripts/make_marker_pdf.py` | printable marker | `../fabrication/marker/` |
-
-## Datasets and evaluation
-
-```bash
-./launch.sh dataset --preset realistic --scenes 50 --frames-per-scene 10 --depth
-```
-
-The output folder contains:
-- JPEG frames and PNG masks, with optional 16-bit depth;
-- `labels.jsonl` with the full labels for every frame;
-- `scenes.jsonl` with the randomisation sampled for each scene;
-- `coco_rim.json` (COCO format);
-- a contact sheet.
-
-Randomisation varies lighting, background, table, clutter, occluders, camera
-pose and lens, sensor settings and hoop speed. The product itself is never
-randomised.
-
-## Performance
-
-Measured on an Apple M5 at 1280×720 with the interactive quality level:
-
-| Labels per frame | Frame rate |
-|---|---|
-| Image only | ~53 fps |
-| Geometric labels | ~50 fps |
-| Full labels (masks, depth, occlusion) | ~25 fps |
-
-Run `./launch.sh bench` to measure your own machine.
-
-## Layout
+## Folders
 
 ```text
-app/            interactive viewer
-simulation/     product model, environment, renderer, camera, sensor, labels, motion
-configs/        YAML settings
-scripts/        dataset generator, webcam server, benchmarks, validation, GLB export
-examples/       OpenCV loop, shared-memory client
-tests/          pytest suite
+app/            3D viewer
+simulation/     the game, room, camera, labels and motion
+configs/        settings
+assets/         the servo launcher's parts, which the simulator loads at start
 ```
 
-Generated files (textures, exported models, renders, datasets, recordings) go
-to `assets/` and `outputs/`, which are not tracked.
+Textures are drawn at every start, and recordings go to `outputs/`. Neither is in git.

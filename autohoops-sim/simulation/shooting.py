@@ -1,4 +1,8 @@
-"""SI flight model for the red lane. The moving target never sets the velocity."""
+"""Flight of the ball on the red side: when it leaves the cup, where it goes and whether it goes in.
+
+The ball flies in a simple arc without air drag, spin or bounces. Its speed comes from the
+shot section of configs/product.yaml. Units are metres and seconds.
+"""
 from __future__ import annotations
 
 import math
@@ -9,14 +13,14 @@ from .product.geometry import Ry, Rz
 
 class RedLaneShot:
     gravity = 9.81
-    press_s = 0.30  # visual wind-up only, independent of webcam-triggered release
+    press_s = 0.30  # how long the lever takes to go down in a manual shot without servos
 
     def __init__(self, product, drive=None):
         self.product = product
         self.drive = drive
         self.hoop = h = product.hoops["red"]
-        # flight and the ball node use product coordinates. Apply the riser
-        # translation exactly once for world-space overlays and camera projection.
+        # Positions here don't include the 45 mm that the servo parts raise the game by.
+        # Add world_offset to get world positions.
         self.world_offset = h.lane_matrix[:3, 3]
         self.neutral_rim = h.carriage_origin + h.rim_center_c
         self.ball_radius = product.params["balls"]["diameter"] / 2
@@ -25,7 +29,7 @@ class RedLaneShot:
         self.hinge = product.part("launcher_lever_red").matrix[:3, 3]
         self.config = cfg = product.params["shot"]
         self.reload_s = cfg["reload_s"]
-        # recover the seat in the unrotated turntable frame from the built mesh.
+        # where the ball sits in the cup when the launcher points straight ahead
         turn = product.part("launcher_turntable_red").matrix[:3, :3]
         self.seat = turn.T @ (product.cup_centers["red"] - self.axis)
         launcher = product.params["launcher"]
@@ -38,7 +42,7 @@ class RedLaneShot:
         arm = launcher["arm"]
         dx = arm["tab_end_x"] - launcher["hinge"]["x"]
         dz = arm["tab_top_z"] - launcher["hinge"]["z"]
-        # rotate the rigid lever until the tab has fallen by the estimated travel.
+        # lever angle at which the tab is pressed down by `drop`
         drop = self.drive.peak_m if self.drive and self.drive.usable else arm["max_drop"]
         if not 0 < drop < dz + math.hypot(dx, dz):
             raise ValueError("Tab travel is outside the rigid lever range")
@@ -49,19 +53,19 @@ class RedLaneShot:
 
     @property
     def forecast_s(self):
-        """Time from command to descending rim crossing, including the cam press."""
+        """Seconds from the fire command until the ball comes down through rim height."""
         delay = self.drive.release_delay_s if self.drive else 0
         if delay is None or self.flight_s is None:
             return None
         return delay + self.flight_s
 
     def swivel_distances(self, offset):
-        """Along-lane and horizontal straight-line distances to the rim center, in metres."""
+        """Distance from the launcher to the rim centre: along the lane, and in a straight line (m)."""
         dx, dy = (self.axis - self.neutral_rim)[:2]
         return abs(dx), math.hypot(dx, dy - offset)
 
     def configure(self, yaw_deg, energy_scale):
-        """Set the next shot while loaded. Energy scales as speed squared."""
+        """Set the direction and strength of the next shot. Four times the energy is twice the speed."""
         if not abs(yaw_deg) <= self.product.params["launcher"]["yaw_hard_stop_deg"]:
             raise ValueError("Yaw is outside the turntable stops")
         if not math.isfinite(energy_scale) or energy_scale <= 0:
@@ -91,7 +95,7 @@ class RedLaneShot:
         edge = self.axis[0] - court["end_from_launcher"]
         start = self.product.params["tower"]["depth"] / 2
         slope = (court["z_at_end"] - court["z_at_tower"]) / (edge - start)
-        # signed clearance from the sloping plane through the printed insert.
+        # height of the ball above the court, which slopes
         height = self.cup[2] - court["z_at_end"] - slope * (self.cup[0] - edge)
         gap = height - self.ball_radius * math.hypot(1, slope)
         vz = self.velocity[2] - slope * self.velocity[0]
@@ -99,18 +103,17 @@ class RedLaneShot:
         self.end_s = self.floor_s
 
     def sync_drive(self, t, dt=0.0):
-        """Track the seated ball until release, then freeze its flight direction."""
+        """Keep the ball in the turning cup until it is released. After that its direction is fixed."""
         drive = self.drive
         if not drive or self.phase(t) not in ("loaded", "pressing"):
             return
         if drive.state.phase == "unloading" and self.phase(t) == "pressing":
-            # sending STOP before the cam trip cancels the pending takeoff. Do this
-            # before advance() can step across the previously scheduled time.
+            # The shot was cancelled before the nose slipped off, so the ball stays in the cup.
             self.fired_at = self.pressed_at = None
             self.attempts -= 1
         if self.phase(t) == "loaded":
             self.fired_at = self.pressed_at = None
-            # a program may also start the motor directly through drive.fire().
+            # the shot may have been started with drive.fire() instead of release()
             if drive.state.phase == "pressing" and drive.release_delay_s is not None:
                 self._schedule(t, drive.release_delay_s)
         if self.fired_at is not None:
@@ -127,7 +130,7 @@ class RedLaneShot:
         return self.axis + self.rotation @ local
 
     def ball_load(self, mass_g=None):
-        """Work-equivalent mean tangential force on the ball, excluding rotation/losses."""
+        """Average force the cup puts on the ball, worked out from its speed. Ignores spin and friction."""
         if mass_g is None:
             mass_g = self.product.params["balls"].get("mass_g")
         per_gram = mass_g is None
@@ -141,7 +144,7 @@ class RedLaneShot:
                     mean_force_N=work / self.stroke)
 
     def energy_from_force(self, force_N, mass_g=None):
-        """Convert a stroke-averaged tangential force at the ball to relative energy."""
+        """The energy_scale that a given average force on the ball would produce."""
         load = self.ball_load(mass_g)
         if load["per_gram"]:
             raise ValueError("Supply a ball mass in grams to use force in newtons")
@@ -177,7 +180,7 @@ class RedLaneShot:
             return math.radians(self.drive.state.lever_deg)
         if self.pressed_at is None or not self.pressed_at < t < self.fired_at:
             return 0.0
-        # slow press, then a constant-acceleration approximation up to separation.
+        # press down slowly, then spring back with constant acceleration
         u = (t - self.pressed_at) / self.press_s
         if u < 1:
             return self.press_angle * u * u * (3 - 2 * u)
@@ -193,7 +196,7 @@ class RedLaneShot:
         elapsed = t - self.fired_at
         p = self.trajectory(elapsed)
         if self.last_result == "make" and elapsed > self.clear_s:
-            # after a clean pass, guide the ball to the moving net's outlet.
+            # after a basket, lead the ball to the bottom of the moving net
             u = (elapsed - self.clear_s) / (self.net_s - self.clear_s)
             p[:2] += u * (self.neutral_rim[:2] + [0, hoop_offset] - p[:2])
         return p
@@ -218,7 +221,7 @@ class RedLaneShot:
         self.end_s = self.floor_s
 
     def _contact(self, p, offset):
-        """Sphere against the moving annular band and a box around the board."""
+        """What the ball touches at p: "rim", "backboard" or None."""
         local = p - self.hoop.carriage_origin - [0, offset, 0]
         d = local - self.hoop.rim_center_c
         radial = math.hypot(*d[:2])
@@ -233,13 +236,13 @@ class RedLaneShot:
         return None
 
     def advance(self, t0, t1, offset_at):
-        """Check contacts through the whole band, including between rendered frames."""
+        """Check whether the ball hits something or goes in between t0 and t1."""
         if self.fired_at is None or self.last_result is not None or t1 <= self.fired_at:
             return
         begin = max(0, t0 - self.fired_at)
         end = min(t1 - self.fired_at, self.floor_s)
-        # include the exact crossing and full-clearance instants. Sample at most
-        # 0.5 ms apart near the target, with the motor's own clock at each sample.
+        # The hoop moves and frames are far apart, so check every 0.5 ms, and also exactly when
+        # the ball reaches the rim and when it has passed through it.
         events = [x for x in (self.flight_s, self.clear_s) if x is not None and begin < x <= end]
         times = np.arange(begin, end, 0.0005)
         for dt in sorted([*times, *events, end]):
@@ -252,7 +255,7 @@ class RedLaneShot:
                 self.contact, self.last_result, self.end_s = hit, "miss", dt
                 return
             if dt == self.clear_s and self.flight_s is not None:
-                # by this instant the entire sphere must have cleared the band.
+                # the ball is now completely below the rim, so it's a basket if it is inside
                 if np.linalg.norm(p[:2] - self.neutral_rim[:2] - [0, offset]) < self.hoop.rim_inner_radius:
                     self.makes += 1
                     self.last_result, self.end_s = "make", self.net_s

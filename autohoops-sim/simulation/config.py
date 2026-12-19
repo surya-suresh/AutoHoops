@@ -1,4 +1,4 @@
-"""Configuration loading. Every path is relative to the repository root."""
+"""Reads and writes the YAML settings. Relative paths start at the simulator folder."""
 from __future__ import annotations
 
 import copy
@@ -17,7 +17,7 @@ def resolve(path) -> Path:
 
 
 def load_yaml(path_or_dict) -> dict:
-    """Load a YAML file (path relative to the repo root) or deep-copy a dict."""
+    """Load a YAML file. A dict is accepted too and is copied."""
     if path_or_dict is None:
         return {}
     if isinstance(path_or_dict, dict):
@@ -27,7 +27,7 @@ def load_yaml(path_or_dict) -> dict:
 
 
 def deep_update(base: dict, override: dict | None) -> dict:
-    """Recursively merge ``override`` into ``base`` (in place) and return base."""
+    """Copy the settings in override over those in base, keeping anything override leaves out. Changes base."""
     for k, v in (override or {}).items():
         if isinstance(v, dict) and isinstance(base.get(k), dict):
             deep_update(base[k], v)

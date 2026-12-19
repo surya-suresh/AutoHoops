@@ -1,8 +1,8 @@
-"""Seeded scene randomisation with three presets: baseline, realistic, stress.
+"""Random variations of the scene, for testing detectors and generating datasets.
 
-Randomizer(preset).sample(seed, env_cfg, cam_cfg, motion_cfg) returns modified
-copies of the three configs. The same seed always gives the same result. The
-product itself is never changed.
+A preset in configs/presets says how much each setting may change. The room,
+webcam and hoop motion are varied, but never the game itself. The same seed
+always gives the same scene.
 """
 from __future__ import annotations
 
@@ -13,12 +13,14 @@ from .config import load_yaml, CONFIG_DIR
 
 
 def _u(rng, r):
+    """Random number from the range r, or r itself if it is a single value."""
     if isinstance(r, (list, tuple)) and len(r) == 2:
         return float(rng.uniform(r[0], r[1]))
     return float(r)
 
 
 def _iu(rng, r):
+    """The same for whole numbers. Both ends of the range are included."""
     if isinstance(r, (list, tuple)):
         return int(rng.integers(int(r[0]), int(r[1]) + 1))
     return int(r)
@@ -30,6 +32,7 @@ class Randomizer:
         self.name = self.p.get("name", str(preset))
 
     def sample(self, seed: int, env_cfg: dict, cam_cfg: dict, motion_cfg: dict):
+        """Return varied copies of the three configs."""
         rng = np.random.default_rng([int(seed), 0xA407])
         env = copy.deepcopy(env_cfg)
         cam = copy.deepcopy(cam_cfg)
@@ -38,7 +41,7 @@ class Randomizer:
         env["seed"] = int(seed)
         env["randomize_textures"] = True
 
-        # lighting
+        # Lighting
         L = P.get("lighting", {})
         lt = env["lighting"]
         lt["ambient"]["intensity"] = lt["ambient"].get("intensity", 0.8) * _u(rng, L.get("ambient_scale", 1.0))
@@ -58,14 +61,14 @@ class Randomizer:
         wl["color_temperature_k"] = _u(rng, L.get("window_temperature_k", wl.get("color_temperature_k", 6000)))
         env["room"].setdefault("window", {})["enabled"] = wl["enabled"]
 
-        # background
+        # Background
         B = P.get("background", {})
         walls = B.get("wall_colors", [env["room"].get("wall_color", "#E9E7E1")])
         env["room"]["wall_color"] = walls[int(rng.integers(len(walls)))]
         floors = B.get("floors", [env["room"].get("floor", "wood_floor")])
         env["room"]["floor"] = floors[int(rng.integers(len(floors)))]
 
-        # table
+        # Table
         T = P.get("table", {})
         mats = T.get("materials", [env["table"].get("material", "dark_wood")])
         env["table"]["material"] = mats[int(rng.integers(len(mats)))]
@@ -74,14 +77,14 @@ class Randomizer:
         oj = T.get("offset_jitter_m", [0.0, 0.0])
         env["table"]["offset"] = [float(rng.uniform(-oj[0], oj[0])), float(rng.uniform(-oj[1], oj[1]))]
 
-        # clutter
+        # Clutter
         C = P.get("clutter", {})
         env.setdefault("clutter", {})
         env["clutter"]["enabled"] = bool(rng.random() < float(C.get("prob", 0.0)))
         env["clutter"]["count"] = _iu(rng, C.get("count", [0, 0]))
         env["clutter"]["behind_only"] = bool(rng.random() < 0.6)
 
-        # camera
+        # Camera
         K = P.get("camera", {})
         pose = cam.setdefault("pose", {})
         if pose.get("mode", "look_at") != "look_at":
@@ -115,7 +118,7 @@ class Randomizer:
             if k in K:
                 s[k] = _u(rng, K[k])
 
-        # occluders
+        # Occluders
         O = P.get("occluders", {})
         env["occluders"] = []
         if rng.random() < float(O.get("prob", 0.0)):
@@ -124,7 +127,7 @@ class Randomizer:
             for i in range(_iu(rng, O.get("count", [1, 1]))):
                 f = rng.uniform(0.35, 0.75)
                 xy = cpos[:2] + f * (hoop[:2] - cpos[:2]) + rng.normal(0, 0.03, 2)
-                # keep occluders off the product's base footprint (they stand on the table)
+                # they stand on the table, so move any that would be inside the game
                 if abs(xy[1]) < 0.11 and abs(xy[0]) < 0.37:
                     xy[1] = np.sign(xy[1] if xy[1] != 0 else 1) * rng.uniform(0.11, 0.14)
                 w = _u(rng, O.get("width_m", [0.03, 0.06]))
@@ -135,7 +138,7 @@ class Randomizer:
                     "color": "#%02X%02X%02X" % tuple(int(c) for c in rng.integers(30, 230, 3)),
                     "roughness": float(rng.uniform(0.3, 0.9))})
 
-        # motion
+        # Hoop motion
         M = P.get("motion", {})
         mot["speed_scale"] = _u(rng, M.get("speed_scale", 1.0))
         mot["time_offset_s"] = _u(rng, M.get("time_offset_s", 0.0))
@@ -145,7 +148,7 @@ class Randomizer:
         return env, cam, mot
 
     def describe(self, seed, env, cam, mot) -> dict:
-        """Compact record of the sampled factors (stored with every generated sample)."""
+        """Short summary of what was chosen, saved with the dataset."""
         s = cam["sensor"]
         return {
             "preset": self.name, "seed": int(seed),

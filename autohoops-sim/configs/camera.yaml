@@ -1,11 +1,11 @@
-# simulated USB webcam (separate from the viewer's camera).
-# world frame: metres, +Z up, origin on the table at the tower centre,
+# The simulated USB webcam. It is separate from the viewer's camera.
+# World frame: metres, +Z up, origin on the table at the tower centre,
 # +X toward the red launcher.
 name: sim_webcam
 resolution: [1280, 720]    # 640x480, 1280x720, 1920x1080 ... (intrinsics scale with it)
 fps: 30
 
-# set the projection one way; everything else is derived from it.
+# Give the lens as a field of view, a focal length or a calibration matrix.
 projection:
   mode: fov                # fov | focal_mm | matrix
   diagonal_deg: 78.0       # typical 1080p webcam (e.g. Logitech C920)
@@ -16,40 +16,37 @@ projection:
   # mode: focal_mm  -> focal_length_mm, sensor_width_mm[, sensor_height_mm]
   # mode: matrix    -> fx, fy, cx, cy, calibration_resolution: [W, H]
 
-distortion:                # use the OpenCV model (k1, k2, p1, p2, k3)
+distortion:                # OpenCV's k1, k2, p1, p2, k3
   enabled: true
   coeffs: [0.04, -0.09, 0.0, 0.0, 0.0]
 
 clip: {near: 0.02, far: 20.0}
 
 pose:
-  mode: look_at
+  mode: look_at            # look_at | ypr | relative
   position: [0.72, 0.0, 0.20]
   target: [0.075, 0.0, 0.15]
   roll_deg: 0.0
+  # mode: ypr       -> position, yaw_deg, pitch_deg, roll_deg
+  # mode: relative  -> target, distance, bearing_deg, height_above_table, lateral_offset, roll_deg
 
-# elevated view for the raised game and moving marker deck.
+# Used instead when the servos are fitted: a higher view that keeps the raised game,
+# the markers and the cup in sight.
 mechanism_pose:
   mode: look_at
   position: [0.53, -0.22, 0.54]
   target: [0.225, 0.01, 0.165]
   roll_deg: 0.0
-  # mode: ypr       -> position, yaw_deg, pitch_deg, roll_deg
-  # mode: relative  -> target, distance, bearing_deg, height_above_table, lateral_offset, roll_deg
 
-# keep the zero-yaw marker corners in vision_detection/config_sim.json
-# calibrated to this view. The inspection camera is independent.
-
-sensor:                    # webcam image formation (applied in linear light)
+sensor:                    # how the render is made to look like a webcam picture
   exposure_ev: -0.6        # +1 EV doubles brightness (-0.6 keeps the light walls just below clipping)
   auto_exposure: false
   auto_exposure_target: 0.18
   white_balance: {mode: fixed, temperature_k: 4300, tint: 0.0}   # fixed | auto | off
-  scene_illuminant_k: 4300 # assumed when white_balance.mode == fixed
   noise: {enabled: true, shot: 0.0025, read: 0.0015, row: 0.0006, seed: 0}
-  vignetting: 0.18         # fractional falloff at the image corners
+  vignetting: 0.18         # how much darker the corners are (0 to 1)
   motion_blur: {enabled: false, exposure_time_s: 0.012, samples: 6}
-  sharpening: 0.25         # webcam-style unsharp mask
+  sharpening: 0.25         # 0 = none
   gamma: srgb              # srgb | filmic
-  jpeg: {enabled: true, quality: 85}   # simulate MJPEG-like compression artifacts
+  jpeg: {enabled: true, quality: 85}   # compression, as in a real webcam stream
   chromatic_aberration_px: 0.4

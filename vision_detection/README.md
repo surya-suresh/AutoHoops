@@ -19,7 +19,6 @@ and ball color. Color and edges still locate the untagged ball and lever.
 ~~~sh
 autohoops-sim/launch.sh mechanism --vision --masks
 autohoops-sim/launch.sh mechanism --auto-shoot
-autohoops-sim/launch.sh check-vision
 ~~~
 
 Run each separately. For a second vision process start

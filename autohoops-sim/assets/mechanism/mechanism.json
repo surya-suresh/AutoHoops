@@ -1,5 +1,5 @@
 {
- "generated_by": "fabrication/cad/export_sim.py from fabrication/parameters.json - do not edit",
+ "generated_by": "Exported from the CAD of the printed parts. Re-export instead of editing by hand.",
  "units": "metres, degrees",
  "frame": "origin on the yaw axis at the skirt foot, +x toward the player, +z up",
  "raise_m": 0.045,
@@ -21,10 +21,25 @@
   "noses": [
    "S12",
    "M15",
-   "L18"
+   "L18",
+   "X22",
+   "X22T"
   ],
   "default_nose": "S12",
-  "max_travel_mm": 12.4
+  "max_travel_mm": 12.4,
+  "max_travel_by_nose_mm": {"X22": 30.0, "X22T": 30.0},
+  "elbow": {
+   "X22T": {
+    "axis_from_pivot": [
+     0.0016,
+     0.0,
+     -0.023
+    ],
+    "max_deg": 140.0,
+    "mesh": "nose_X22T_outer",
+    "note": "lower link of the two-joint nose; its fold on the return stroke is an estimate"
+   }
+  }
  },
  "adjust": {
   "nominal": {
